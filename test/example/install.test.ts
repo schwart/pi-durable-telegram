@@ -29,7 +29,7 @@ test("INF-18: a packed asset installs all four fixes into a clean npm project", 
 		assert.match(read("dist/agent/settings.js"), /maxRetries: 5, baseDelayMs: 5000, maxAgentDelayMs: 60000/);
 		assert.match(
 			read("dist/channel/handlers.js"),
-			/liveRun === undefined[\s\S]*?draft_stop_idle_ignored[\s\S]*?return;/,
+			/draft === undefined[\s\S]*?draft_stop_idle_ignored[\s\S]*?return;[\s\S]*?runStop\(draft.scope, draft.submissionId\)/,
 		);
 		const installedRequire = createRequire(join(installed, "package.json"));
 		const target = join(dirname(installedRequire.resolve("@earendil-works/pi-durable")), "harness/generation.js");

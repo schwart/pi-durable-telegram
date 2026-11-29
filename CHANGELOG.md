@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Private-chat topics have independent conversations and queues, so tasks in different topics run in parallel.
+  Enable Threaded Mode in @BotFather and create topics in Telegram; existing topic-less conversations keep their
+  history. Replies, drafts, commands, buttons, files, helper agents and reminders stay in their originating topic.
+  Topics share the same working directory and server permissions.
+
 ## 0.1.10 (2026-11-03)
 
 - Messages received while busy steer the current run at its next boundary, including tool rounds.

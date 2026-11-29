@@ -2,8 +2,17 @@ import assert from "node:assert/strict";
 import { rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createInstructionsReader } from "../../src/agent/prompt.ts";
+import { createInstructionsReader, preambleText } from "../../src/agent/prompt.ts";
 import { tempDir } from "../helpers/agent.ts";
+
+test("Telegram prompt follows the user's language and uses English examples", () => {
+	for (const rich of [false, true]) {
+		const prompt = preambleText(undefined, rich);
+		assert.match(prompt, /Use the user's language.*If their language is unclear, use English\./);
+		assert.doesNotMatch(prompt, /\p{Script=Cyrillic}/u);
+	}
+	assert.match(preambleText(undefined, true), /data="Yes, update it">Yes</);
+});
 
 test("project instructions: stable 'none' when missing, re-read when the file changes", async () => {
 	const { dir, cleanup } = await tempDir();

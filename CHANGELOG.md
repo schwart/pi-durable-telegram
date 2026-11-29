@@ -6,6 +6,7 @@
   Enable Threaded Mode in @BotFather and create topics in Telegram; existing topic-less conversations keep their
   history. Replies, drafts, commands, buttons, files, helper agents and reminders stay in their originating topic.
   Topics share the same working directory and server permissions.
+- Use English button examples and default to English when the user's language is unclear.
 
 ## 0.1.10 (2026-11-03)
 

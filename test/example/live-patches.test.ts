@@ -7,11 +7,12 @@ import { ChannelHookSet } from "../../src/channel/hooks.ts";
 import { backgroundLabel, INDICATOR_DEFAULTS, indicatorSettings, renderPreview } from "../../src/delivery/preview.ts";
 import { TypingPulse } from "../../src/delivery/typing.ts";
 import { readRouteConfig } from "../../src/lanes/lanes.ts";
-import { route } from "../../src/lanes/route.ts";
+import { FIRST_ALLOW, route, SECOND_ALLOW } from "../../src/lanes/route.ts";
 import type { Logger } from "../../src/runtime/log.ts";
 import { TelegramApiError } from "../../src/telegram/errors.ts";
 import { waitFor } from "../helpers/env.ts";
 import { FakeTelegram } from "../helpers/fake-telegram.ts";
+import { TEST_SOURCES } from "../helpers/lane-sources.ts";
 
 function recordingLogger(): { log: Logger; lines: { level: string; event: string; fields: unknown }[] } {
 	const lines: { level: string; event: string; fields: unknown }[] = [];
@@ -125,6 +126,60 @@ test("route config: factory_routes decides book factory.* classes, protected cla
 		assert.equal(route("book", "factory.anything", new Set()), "pi", "legacy allow set without the class: pi");
 		await writeFile(path, "{ broken");
 		assert.deepEqual(readRouteConfig(path), config, "a broken file keeps the last good config");
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("route passport: lanes.json sources decide the source/class pair, the allow table only the lane of a claimed pair", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pdt-passport-"));
+	try {
+		const path = join(dir, "lanes.json");
+		const at = async (body: object) => {
+			await writeFile(path, JSON.stringify(body));
+			return readRouteConfig(path);
+		};
+		// [src, cls, lane at FIRST_ALLOW, lane at SECOND_ALLOW]
+		const table: [string, string, "pi" | "sh", "pi" | "sh"][] = [
+			["book", "factory.wake_pi", "pi", "sh"],
+			["book", "factory.trouble", "pi", "pi"],
+			["host-watch", "infra.host_down", "sh", "sh"],
+			["host-watch", "infra.duty", "sh", "sh"],
+			["pi-factory-ack", "infra.factory_ack", "sh", "sh"],
+			["host-watch", "owner.waiting", "pi", "pi"],
+			["host-watch.owner", "owner.waiting", "pi", "pi"],
+			["client-watch", "client", "pi", "pi"],
+			// The passport, not the allow table: an infra class claimed by a source that does not own it stays with pi.
+			["client-watch", "infra.host_down", "pi", "pi"],
+			["pi-factory-ack", "infra.host_down", "pi", "pi"],
+			["unknown-src", "infra.host_down", "pi", "pi"],
+			["host-watch", "factory.wake_pi", "pi", "pi"],
+		];
+		const first = await at({ allow: FIRST_ALLOW, sources: TEST_SOURCES });
+		for (const [src, cls, lane] of table) assert.equal(route(src, cls, first), lane, `FIRST ${src}/${cls}`);
+		const second = await at({ allow: SECOND_ALLOW, sources: TEST_SOURCES });
+		for (const [src, cls, , lane] of table) assert.equal(route(src, cls, second), lane, `SECOND ${src}/${cls}`);
+
+		const routed = await at({
+			allow: FIRST_ALLOW,
+			sources: TEST_SOURCES,
+			factory_routes: { default: "sh", classes: { "factory.question": "pi" } },
+		});
+		assert.equal(route("book", "factory.wake_pi", routed), "sh", "factory_routes decides book factory.* classes");
+		assert.equal(route("book", "factory.question", routed), "pi");
+		assert.equal(route("book", "factory.new_kind", routed), "sh", "book may send any factory.* class");
+		assert.equal(route("host-watch", "factory.wake_pi", routed), "pi", "factory_routes is for the book only");
+		assert.equal(route("host-watch", "infra.host_down", routed), "sh");
+
+		const bare = await at({ allow: FIRST_ALLOW });
+		assert.equal(route("host-watch", "infra.host_down", bare), "pi", "no sources: an installation producer goes to pi");
+		const override = await at({ allow: FIRST_ALLOW, sources: { lanes: ["infra.other"] } });
+		assert.equal(route("lanes", "infra.other", override), "pi", "the engine's own sources cannot be replaced");
+		const mixed = join(dir, "mixed.json");
+		await writeFile(mixed, JSON.stringify({ sources: { mixed: ["client", "infra.x"] } }));
+		assert.throws(() => readRouteConfig(mixed), /protected and open classes mixed/, "protected sources stay protected");
+		await writeFile(path, JSON.stringify({ sources: { mixed: ["client", "infra.x"] } }));
+		assert.deepEqual(readRouteConfig(path), override, "a bad sources table keeps the last good config");
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

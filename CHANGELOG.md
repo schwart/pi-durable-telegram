@@ -5,6 +5,8 @@
 - An owner's message that arrives while a machine run is busy now steers into that run by default. The run's answer is
   delivered once, as a reply to the owner's message; the machine input's delivery shares it instead of sending a second
   answer. Set `PI_OWNER_WHEN_BUSY=followUp` to keep the 0.4.0 behavior, where the message waits for a run of its own.
+- A machine run's answer that explicitly asks the owner to choose (callback buttons or a non-rhetorical ❓ question)
+  is no longer erased by a machine-quiet rewrite: the original question is delivered instead.
 
 ## 0.4.0 (2026-12-10)
 

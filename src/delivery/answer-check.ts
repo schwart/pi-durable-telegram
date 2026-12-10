@@ -52,9 +52,26 @@ function quietMeta(check: SendState["answerCheck"]): { allowQuiet?: true; origin
 }
 
 const QUIET_MARK = "\u{1F507}";
+const CALLBACK_BUTTON = /<tg-button\b[^>]*\btype=(["\x27])callback_data\1/i;
+const RHETORICAL_QUESTION = /^(?:разве|неужели|а\s+разве|а\s+неужели)(?![\p{L}\p{N}_])/iu;
+const QUESTION_ENDING = /\?(?:\*{1,3}|_{1,3}|~{2})?$/;
 
 function isQuietAnswerText(text: string | undefined): boolean {
 	return typeof text === "string" && text.trimStart().startsWith(QUIET_MARK);
+}
+
+/** Explicit owner choice in the original answer: callback buttons, or a non-rhetorical ❓ decision question. */
+function asksOwner(text: string | undefined): boolean {
+	if (typeof text !== "string") return false;
+	if (CALLBACK_BUTTON.test(text)) return true;
+	for (const line of text.split(/\r?\n/)) {
+		const mark = line.indexOf("❓");
+		if (mark < 0) continue;
+		const question = line.slice(mark + "❓".length).trim();
+		if (!QUESTION_ENDING.test(question) || RHETORICAL_QUESTION.test(question)) continue;
+		return true;
+	}
+	return false;
 }
 
 /**
@@ -176,6 +193,7 @@ export async function quietAnswer(job: CheckJob, state: SendState, text: string)
  * as a follow-up and continues with its new answer; the new answer is checked again but goes out as it is. Returns the
  * state to send from, or undefined when the task stopped (aborted while waiting).
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ported as it runs on the live install; kept flat to stay comparable
 export async function checkAnswer(
 	job: CheckJob,
 	state: SendState,
@@ -193,6 +211,12 @@ export async function checkAnswer(
 	const verdict = await askHooks(job, state, answerText);
 	if (verdict.kind === "unknown") return state;
 	if (verdict.kind === "pass") return { ...state, answerCheck: { checked: true, ...quietMeta(state.answerCheck) } };
+	// A machine-quiet rewrite may be admitted only after newer inputs (whenBusy=followUp). An explicit owner
+	// choice must not depend on that race: deliver the original answer instead of letting a late 🔇 rewrite erase it.
+	if (verdict.allowQuiet === true && asksOwner(verdict.text)) {
+		job.deps.log.info("answer_check_owner_question_pass", { entry: verdict.entryId, ...rulesField(verdict.rules) });
+		return { ...state, answerCheck: { checked: true } };
+	}
 	const pending: SendState = { ...state, answerCheck: pendingCheck(verdict) };
 	await save(pending);
 	job.deps.log.info("answer_check_rewrite", { entry: verdict.entryId, ...rulesField(verdict.rules) });
@@ -208,6 +232,7 @@ type Verdict =
 			entryId: number;
 			rules: readonly string[] | undefined;
 			allowQuiet?: boolean;
+			text: string;
 	  };
 
 /** Rewrite, pass (also a second failure, which goes out as it is), or unknown when the turn could not be read. */
@@ -234,7 +259,7 @@ async function askHooks(
 		job.deps.log.warn("answer_check_second_failure", { entry: entryId, ...rulesField(found.rules) });
 		return { kind: "pass" };
 	}
-	return { kind: "rewrite", request: found.request, entryId, rules: found.rules, allowQuiet: found.allowQuiet };
+	return { kind: "rewrite", request: found.request, entryId, rules: found.rules, allowQuiet: found.allowQuiet, text };
 }
 
 function pendingCheck(verdict: Extract<Verdict, { kind: "rewrite" }>): NonNullable<SendState["answerCheck"]> {
@@ -253,6 +278,19 @@ async function rewrite(job: CheckJob, state: SendState, save: (state: SendState)
 	const request = state.answerCheck?.request ?? "";
 	const id = job.runtime.conversationId;
 	const original = state.outcome.entryId;
+	const allowQuietStart = state.answerCheck?.allowQuiet === true;
+	if (allowQuietStart) {
+		const originalEntry = await job.runtime.entry(AssistantEntry, original as never, job.context);
+		const originalText = finalReplyText(originalEntry?.model?.[0] as never) ?? "";
+		// A restart may bring back a checkpoint written before the first-pass guard. Cancel that pending
+		// machine-quiet rewrite as well; the owner question must not depend on the follow-up race.
+		if (asksOwner(originalText)) {
+			const kept: SendState = { ...state, answerCheck: { checked: true } };
+			job.deps.log.info("answer_check_owner_question_pass", { entry: original, pending: true });
+			await save(kept);
+			return kept;
+		}
+	}
 	const conversation = await job.runtime.conversation(id, job.context);
 	const submission = await conversation?.submit(
 		{

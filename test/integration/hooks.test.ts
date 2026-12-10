@@ -172,6 +172,50 @@ test("keepQuiet still applies after a check that did not ask for a rewrite; rule
 	assert.ok(t.logs.some((line) => line.includes("answer_check_rewrite") && line.includes("color")));
 });
 
+test("T2590: an allowQuiet machine answer with an owner question is delivered without a rewrite", async () => {
+	const faux = newFaux();
+	faux.setResponses([fauxAssistantMessage("Нужно решение. ❓ Подтвердить оплату?")]);
+	const { t, port } = await setup(
+		faux,
+		`{ keepQuiet: (turn) => turn.text.trim().startsWith("🔇") && turn.inputs.every((i) => i.startsWith("[reminder")),
+		   checkAnswer: (turn) => {
+		     const machine = turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder"));
+		     if (!machine || turn.text.trim().startsWith("🔇")) return undefined;
+		     return { request: "машинный ход: 🔇 одной строкой", rules: ["machine-quiet"], allowQuiet: true };
+		   } }`,
+	);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 1, "[reminder r1] check"));
+	await delivered(t);
+	assert.deepEqual(port.textsIn(CHAT), ["Нужно решение. ❓ Подтвердить оплату?"]);
+	assert.equal(faux.state.callCount, 1, "no quiet rewrite request reaches the model");
+	assert.ok(t.logs.some((line) => line.includes("answer_check_owner_question_pass")));
+});
+
+test("T2590: callback buttons count as an owner question; a rhetorical question still rewrites", async () => {
+	const faux = newFaux();
+	faux.setResponses([
+		fauxAssistantMessage(`Выбери: <tg-button type="callback_data" data="yes">Да</tg-button>`),
+		fauxAssistantMessage("❓ разве это срочно?"),
+		fauxAssistantMessage("🔇 Проверено."),
+	]);
+	const { t, port } = await setup(
+		faux,
+		`{ keepQuiet: (turn) => turn.text.trim().startsWith("🔇") && turn.inputs.every((i) => i.startsWith("[reminder")),
+		   checkAnswer: (turn) => {
+		     const machine = turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder"));
+		     if (!machine || turn.text.trim().startsWith("🔇")) return undefined;
+		     return { request: "машинный ход: 🔇 одной строкой", rules: ["machine-quiet"], allowQuiet: true };
+		   } }`,
+	);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 1, "[reminder r1] choose"));
+	await delivered(t, 1);
+	assert.deepEqual(port.textsIn(CHAT), [`Выбери: &lt;tg-button type="callback_data" data="yes"&gt;Да&lt;/tg-button&gt;`]);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 2, "[reminder r2] rhetorical"));
+	await waitFor(() => t.logs.filter((line) => line.includes("quiet_answer_kept")).length >= 1);
+	assert.equal(faux.state.callCount, 3, "the rhetorical question still gets a machine-quiet rewrite");
+	assert.deepEqual(port.textsIn(CHAT), [`Выбери: &lt;tg-button type="callback_data" data="yes"&gt;Да&lt;/tg-button&gt;`]);
+});
+
 test("T2068: allowQuiet rewrite keeps a machine turn quiet when rewritten to 🔇", async () => {
 	const faux = newFaux();
 	const seen: string[] = [];

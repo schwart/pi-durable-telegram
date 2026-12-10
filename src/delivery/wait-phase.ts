@@ -90,7 +90,7 @@ function ownerWhenBusy(deps: DeliveryDeps): "steer" | "followUp" {
 	const { mode, problem } = ownerWhenBusySetting(deps.env ?? process.env);
 	if (problem !== undefined && !reportedSettings.has(problem)) {
 		reportedSettings.add(problem);
-		deps.log.warn("owner_steer_setting_invalid", { problem });
+		deps.log?.warn("owner_steer_setting_invalid", { problem });
 	}
 	return mode;
 }

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { retryDelayMs } from "@earendil-works/pi-ai/utils/retry";
+import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
 import fc from "fast-check";
 import { createSettings } from "../../src/agent/settings.ts";
 import { check } from "../helpers/property.ts";
 
-// pi-durable's defaults, merged under ours (harness/agent.js DEFAULT_COMPACTION_POLICY).
-const DEFAULTS = { reserveTokens: 16384, keepRecentTokens: 20000, backgroundTokens: 32768 };
+const main = { provider: "faux", id: "main", contextWindow: 1_000_000 };
+const helper = { provider: "faux", id: "neon", contextWindow: 500_000 };
 
 test("INF-18: per-minute provider limits get five retries over 135 seconds", () => {
 	const policy = createSettings().retry;
@@ -22,7 +23,8 @@ test("PI_CONTEXT_CAP: compaction never starts far below the cap, and a compacted
 		.integer({ min: 1001, max: 2_000_000 })
 		.chain((window) => fc.tuple(fc.integer({ min: 1000, max: window - 1 }), fc.constant(window)));
 	check(t, capAndWindow, ([cap, window]) => {
-		const policy = { ...DEFAULTS, ...createSettings({ contextCap: cap, contextWindow: window }).compaction };
+		const settings = createSettings({ contextCap: cap, models: [{ ...main, contextWindow: window }] });
+		const policy = { ...DEFAULT_COMPACTION_POLICY, ...settings.compaction?.modelOverrides?.["faux/main"] };
 		const blocking = window - policy.reserveTokens;
 		const background = blocking - policy.backgroundTokens;
 		assert.equal(blocking, cap, "blocking compaction at the cap");
@@ -33,9 +35,16 @@ test("PI_CONTEXT_CAP: compaction never starts far below the cap, and a compacted
 	});
 });
 
-test("PI_CONTEXT_CAP: a large cap keeps pi-durable's defaults; no cap changes nothing", () => {
-	const policy = createSettings({ contextCap: 400_000, contextWindow: 1_000_000 }).compaction;
-	assert.deepEqual(policy, { reserveTokens: 600_000, keepRecentTokens: 20000, backgroundTokens: 32768 });
-	assert.equal(createSettings({ contextWindow: 1_000_000 }).compaction, undefined);
-	assert.equal(createSettings({ contextCap: 2_000_000, contextWindow: 1_000_000 }).compaction, undefined);
+test("PI_CONTEXT_CAP: only models above the cap get a reserve override", () => {
+	const models = [main, helper];
+	const compaction = createSettings({ contextCap: 400_000, models }).compaction;
+	assert.deepEqual(compaction?.modelOverrides, {
+		"faux/main": { reserveTokens: 600_000, keepRecentTokens: 20000, backgroundTokens: 32768 },
+		"faux/neon": { reserveTokens: 100_000, keepRecentTokens: 20000, backgroundTokens: 32768 },
+	});
+	assert.deepEqual(createSettings({ contextCap: 500_000, models }).compaction?.modelOverrides, {
+		"faux/main": { reserveTokens: 500_000, keepRecentTokens: 20000, backgroundTokens: 32768 },
+	});
+	assert.deepEqual(createSettings({ contextCap: 2_000_000, models }).compaction?.modelOverrides, {});
+	assert.equal(createSettings({ models }).compaction, undefined);
 });

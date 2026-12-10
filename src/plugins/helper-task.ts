@@ -11,11 +11,14 @@ import {
 	SubmissionSettled,
 	type TaskRuntime,
 	type Tx,
+	UserEntry,
 } from "@earendil-works/pi-durable";
 import { ChatInfo } from "../channel/docs.ts";
 import { admitIn } from "../channel/intake.ts";
 import { finalReplyText } from "../delivery/final-text.ts";
 import { DELIVER_TASK, type DeliverTask } from "../delivery/task.ts";
+import { LaneHelperTask, LaneMap, LaneSubmissionScope } from "../lanes/docs.ts";
+import { SkillReads } from "./helper-compaction.ts";
 
 export const HELPER_TASK = "tg.helper";
 /** The key the helper's child submission settles under (`SubmissionDraft.notify`). */
@@ -45,17 +48,42 @@ async function reportOf(tx: Tx, settled: SettledSubmissionRecord): Promise<Repor
 	return { status: "done", text: finalReplyText(entry?.model?.[0]) ?? "(the helper answered with no text)" };
 }
 
-/** Admit the report through the reminder wake path, in the same commit that ends the helper. */
-async function wake(tx: Tx, runtime: Runtime, allowed: ReadonlySet<number>, report: Report): Promise<void> {
+/** Admit the report through the reminder wake path, or directly to the staff lane (silent, no Telegram) when the staff lane owns it. */
+async function wake(
+	tx: Tx,
+	runtime: Runtime,
+	parent: ConversationHandle | undefined,
+	allowed: ReadonlySet<number>,
+	report: Report,
+): Promise<void> {
 	const conversationId = runtime.conversationId;
+	const id = `h${runtime.taskId}`;
+	const content = `[helper ${id} ${report.status}] ${report.text}`;
+	const shId = (await tx.doc(LaneMap)).sh;
+	if (shId !== undefined && shId === (conversationId as number)) {
+		const meta = await tx.doc(LaneHelperTask, runtime.taskId);
+		const subId = await parent?.admit(tx, {
+			type: "input",
+			content,
+			requestId: `helper-report:${id}`,
+			whenBusy: "followUp",
+		});
+		if (subId !== undefined && meta.scope !== undefined) {
+			Object.assign(await tx.doc(LaneSubmissionScope, String(subId), null), {
+				scope: meta.scope,
+				kind: "helper-report" as const,
+				helperTaskId: runtime.taskId as number,
+			});
+		}
+		return;
+	}
 	const { chatId } = await tx.doc(ChatInfo, conversationId);
 	if (!allowed.has(chatId)) return;
-	const id = `h${runtime.taskId}`;
 	const deliver = runtime.registry.task(DELIVER_TASK) as unknown as DeliverTask;
 	await admitIn(tx, conversationId, deliver, {
 		chatId,
 		requestId: `helper-report:${id}`,
-		content: `[helper ${id} ${report.status}] ${report.text}`,
+		content,
 	});
 }
 
@@ -65,8 +93,14 @@ async function finish(
 	report: (tx: Tx) => Report | Promise<Report>,
 	context: Context,
 ) {
+	const parent = await runtime.conversation(runtime.conversationId, context);
 	await runtime.commit(async (tx) => {
-		await wake(tx, runtime, allowed, await report(tx));
+		const shId = (await tx.doc(LaneMap)).sh;
+		if (shId !== undefined && shId === (runtime.conversationId as number)) {
+			const meta = await tx.doc(LaneHelperTask, runtime.taskId);
+			if (meta.suppressWake === true) return DONE;
+		}
+		await wake(tx, runtime, parent, allowed, await report(tx));
 		return DONE;
 	}, context);
 }
@@ -86,7 +120,9 @@ async function child(
 	const handle = childId === undefined ? undefined : await runtime.conversation(childId, context);
 	if (handle === undefined) throw new Error("The helper's conversation is missing.");
 	const chat = await runtime.snapshot(ChatInfo, runtime.conversationId, context);
-	if (!allowed.has(chat?.chatId ?? 0) || runtime.registry.extension("helpers") === undefined) {
+	const shId = (await runtime.snapshot(LaneMap, context))?.sh;
+	const isStaff = shId !== undefined && shId === (runtime.conversationId as number);
+	if ((!isStaff && !allowed.has(chat?.chatId ?? 0)) || runtime.registry.extension("helpers") === undefined) {
 		await handle.abort(context);
 		return { status: "interrupted", text: "The helper was disabled." };
 	}
@@ -135,7 +171,27 @@ async function start(
 	}, context);
 }
 
-async function settled(runtime: Runtime, context: Context, allowed: ReadonlySet<number>): Promise<void> {
+/** The compaction-loop guard's stop text, when the guard stopped this helper's child conversation. */
+async function guardStop(
+	task: RunningTask<Input, State, null>,
+	runtime: Runtime,
+	context: Context,
+): Promise<string | undefined> {
+	let childId: ConversationId | undefined;
+	await runtime.commit(async (tx) => {
+		childId = (await tx.scanConversations({ ownerTaskId: task.id }, 1)).items[0]?.id;
+		return undefined;
+	}, context);
+	if (childId === undefined) return undefined;
+	return (await runtime.snapshot(SkillReads, childId, context))?.stopped;
+}
+
+async function settled(
+	task: RunningTask<Input, State, null>,
+	runtime: Runtime,
+	context: Context,
+	allowed: ReadonlySet<number>,
+): Promise<void> {
 	const state = await runtime.readSignal(SubmissionSettled, HELPER_SETTLED_KEY, context);
 	if (state?.kind !== "value") {
 		// Woken without the record (it expired or the wake was not the signal): nothing to report but that.
@@ -146,7 +202,12 @@ async function settled(runtime: Runtime, context: Context, allowed: ReadonlySet<
 		return finish(runtime, allowed, () => ({ status: "interrupted", text: "The helper was disabled." }), context);
 	}
 	const record = state.value as SettledSubmissionRecord;
-	await finish(runtime, allowed, (tx) => reportOf(tx, record), context);
+	// The guard's stop settles the child unanswered; report its reason instead of a bare "no answer".
+	const stopped =
+		record.status === "unanswered" ? await guardStop(task, runtime, context).catch(() => undefined) : undefined;
+	const guarded =
+		stopped === undefined ? undefined : { status: "interrupted" as const, text: `The helper was stopped: ${stopped}` };
+	await finish(runtime, allowed, (tx) => guarded ?? reportOf(tx, record), context);
 }
 
 /** A version-1 helper caught by the upgrade: its submission has no `notify`, so wait for it as version 1 did. */
@@ -184,6 +245,30 @@ export function migrateHelper(
 	return { input: input as Input, checkpoint: legacyWork ? { phase: "legacy" } : { phase: "start" } };
 }
 
+async function abortStaffHelper(
+	tx: Tx,
+	task: RunningTask<Input, State, null>,
+	runtime: Runtime,
+	parent: ConversationHandle | undefined,
+): Promise<NextTaskState<State, null> | undefined> {
+	const shId = (await tx.doc(LaneMap)).sh;
+	if (shId === undefined || shId !== (runtime.conversationId as number)) return undefined;
+	const meta = await tx.doc(LaneHelperTask, task.id);
+	if (meta.suppressWake !== true) return undefined;
+	const reason = meta.abortDetail ?? meta.abortReason;
+	if (meta.abortReason === "sh_workdir_changed" && reason !== undefined) {
+		await parent?.admit(tx, {
+			type: "write",
+			requestId: `helper-workdir-abort:h${task.id}`,
+			entry: {
+				kind: UserEntry.kind,
+				model: [{ role: "user", content: `[helper h${task.id} interrupted] ${reason}`, timestamp: runtime.now() }],
+			},
+		});
+	}
+	return reason === undefined ? ABORTED : { status: "terminal", outcome: { status: "aborted", reason } };
+}
+
 /** Core registration lets existing helpers settle even when the plugin is disabled between runs. */
 export function createHelperTask(allowed: ReadonlySet<number>) {
 	return defineTask<Input, State, null>({
@@ -192,15 +277,19 @@ export function createHelperTask(allowed: ReadonlySet<number>) {
 		initial: () => ({ phase: "start" }),
 		phases: {
 			start: (task, runtime, context) => start(task, runtime, context, allowed),
-			settled: (_task, runtime, context) => settled(runtime, context, allowed),
+			settled: (task, runtime, context) => settled(task, runtime, context, allowed),
 			legacy: (task, runtime, context) => legacy(task, runtime, context, allowed),
 		},
 		migrate: migrateHelper,
-		abort: (_task, runtime, context) =>
-			runtime.commit(async (tx): Promise<NextTaskState<State, null>> => {
-				await wake(tx, runtime, allowed, { status: "interrupted", text: "The helper was stopped." });
+		abort: async (task, runtime, context) => {
+			const parent = await runtime.conversation(runtime.conversationId, context);
+			await runtime.commit(async (tx): Promise<NextTaskState<State, null>> => {
+				const staffOutcome = await abortStaffHelper(tx, task, runtime, parent);
+				if (staffOutcome !== undefined) return staffOutcome;
+				await wake(tx, runtime, parent, allowed, { status: "interrupted", text: "The helper was stopped." });
 				return ABORTED;
-			}, context),
+			}, context);
+		},
 	});
 }
 

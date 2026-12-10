@@ -56,7 +56,7 @@ export const Delivered = defineDoc<{
 export const DELIVERED_RING_SIZE = 500;
 
 /** The exact Markdown of recently sent messages with callback buttons, by message id: a tap marks its choice there. */
-export const Buttons = defineDoc<{ messages: Record<string, string>; order: number[] }>({
+export const Buttons = defineDoc<{ messages: Record<string, string>; order: (string | number)[] }>({
 	kind: "tg.buttons",
 	version: 1,
 	checkpointWhen: () => false,
@@ -68,10 +68,15 @@ export const Buttons = defineDoc<{ messages: Record<string, string>; order: numb
 
 export const BUTTONS_RING_SIZE = 50;
 
+/** Several allowed private chats can share the staff-lane conversation. Their button ids must stay separate. */
+export function buttonMessageKey(input: { laneBotId?: string; chatId: number }, messageId: number): number | string {
+	return input.laneBotId === undefined ? messageId : `${input.laneBotId}:${input.chatId}:${messageId}`;
+}
+
 /** Keep `markdown` as the text of `messageId`, dropping the oldest messages beyond `BUTTONS_RING_SIZE`. */
 export function rememberButtons(
-	doc: { messages: Record<string, string>; order: number[] },
-	messageId: number,
+	doc: { messages: Record<string, string>; order: (string | number)[] },
+	messageId: number | string,
 	markdown: string,
 ): void {
 	if (!Object.hasOwn(doc.messages, String(messageId))) doc.order.push(messageId);

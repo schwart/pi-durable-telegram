@@ -85,7 +85,7 @@ test("H-origin: markers decide who wrote a user entry", () => {
 		["[reminder r98715, set Fri 2026-11-06 05:11] Часовой статус", false, "reminder"],
 		["[CTO-сторож] нужна реакция, разберись", false, "guard"],
 		["[CTO-цель] цель не двигается", false, "guard"],
-		["[сторож жевчика] нужна реакция", false, "guard"],
+		["[сторож чата] нужна реакция", false, "guard"],
 		["[деньги] открытые пункты", false, "guard"],
 		["[infra.labels] нужна реакция, разберись сразу и до конца: 🟢", false, "guard"],
 		["[previous request failed: model_error]", false, "unknown"],

@@ -88,6 +88,14 @@ list of names, descriptions and paths; when a task matches, the agent reads that
 two skills share a name, the first folder wins. The list is rebuilt only when a `SKILL.md` appears, changes or goes
 away.
 
+In a helper conversation, a fully read `SKILL.md` leaves the list for the rest of that conversation: the prompt then
+names it under "Already read in this conversation" instead of hinting it again, so a compaction never starts a re-read
+loop. A skill read in portions stays in the list until the portions cover the whole file. The reads are kept in
+conversation state, not in the transcript, so they survive every compaction. The path is matched with the `read`
+tool's own spelling: one leading `@` and Unicode spaces are normalized first. When the first selected line is cut by
+the byte limit, that partial line is not a read portion. Reads in pi's own conversations do not change the list: the
+filter is a helper concern only.
+
 ## Helpers: `helpers`
 
 The `helper` tool starts a self-contained task in the background and returns its ID immediately. Each outcome wakes
@@ -101,6 +109,10 @@ text is all it knows. Several helper calls in one answer run at the same time.
 | `PI_HELPER_MODEL` | the main model | `provider/model` for helpers, with the ids you would put in `PI_PROVIDER` and `PI_MODEL`. Another provider needs its own `login`. |
 | `PI_HELPER_THINKING` | the main level; `off` with `PI_HELPER_MODEL` | thinking level of helpers |
 | `PI_HELPERS_MAX` | 4 | helper calls running at once per chat; a call over the limit comes back to the model as an error asking it to wait for the running ones |
+| `PI_HELPER_COMPACTION_LIMIT` | 3 | compactions in a row without a productive write after which a helper is stopped as stuck in a compaction loop (`0` disables the guard) |
+| `PI_HELPER_COMPACTION_DENSITY_MIN` | 10 | compactions needed before the density check may stop a helper (`0` disables this independent check) |
+| `PI_HELPER_COMPACTION_DENSITY_RESPONSES` | 30 | latest helper answers in the density window |
+| `PI_HELPER_COMPACTION_DENSITY_PERCENT` | 30 | compaction share over which the density window stops a helper |
 
 - A bad `PI_HELPER_MODEL` or `PI_HELPER_THINKING` is reported as a plugin problem; helpers then use the main model.
 - Helpers keep working after `/stop` or a draft stop button ends the current turn.
@@ -108,6 +120,14 @@ text is all it knows. Several helper calls in one answer run at the same time.
   While its helper works, the helper task sleeps on pi-durable's `SubmissionSettled` signal: it holds no worker and
   needs no waiter after a restart.
 - Helper spend is in the "All chats" line of `/status`, not in "This chat".
+- Compaction-loop guard (`skills` plugin): a helper is stopped when it compacts `PI_HELPER_COMPACTION_LIMIT` times in
+  a row without a productive write, or when at least `PI_HELPER_COMPACTION_DENSITY_MIN` compactions make more than
+  `PI_HELPER_COMPACTION_DENSITY_PERCENT` percent of the latest `PI_HELPER_COMPACTION_DENSITY_RESPONSES` helper answers.
+  Only a successful `write`/`edit`, a successful `git commit`, or a bash call observed to change any git working tree it entered
+  resets the consecutive run; read-only `bash`, `read` and `history_*` calls do not. Quoted text and filenames that merely
+  contain the words `git commit` are not treated as a commit. Pi gets
+  `[helper hN interrupted] The helper was stopped: …` with the count or the density numbers. The guard watches only
+  helper conversations; pi's own chats are never touched.
 
 ## Reminders: `reminders`
 
@@ -185,6 +205,7 @@ The context:
 | `now()` | the service clock, in milliseconds |
 | `cancelReminder(conversationId, id, context)` | end the core task of a reminder, including a durable sleep; used by the built-in reminders plugin |
 | `problem(text)` | report a part that failed while the rest works (one chat line, listed in `/status`) |
+| `onHarness(fn)` | run `fn` once with the opened Harness, before the channel starts driving it; for built-in and closely coupled plugins |
 | `onClose(fn)` | run `fn` at shutdown, for example to stop a child process |
 | `channel(hooks)` | register channel hooks: your own rules for answers in Telegram, see [channel hooks](hooks.md) |
 | `telegram` | the channel's Telegram port and rich mode, used by the built-in approval plugin |

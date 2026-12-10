@@ -82,7 +82,7 @@ test("H-plugin: history is a builtin; its tools search and open over the data di
 		return ((result?.output ?? []) as { text: string }[])[0]?.text ?? "";
 	};
 	const found = await run(searchTool, { query: "прибрался за собой", author: "human" });
-	assert.match(found, /^#11 · 2026-11-01 14:01 · Алекс\(human\) · нить 3 · = · почему на сервере/m);
+	assert.match(found, /^#11 · 2026-11-01 14:01 · Макс\(human\) · нить 3 · = · почему на сервере/m);
 	assert.match(found, /покрытие: индекс до #35, хвост покрыт/);
 	assert.equal(fx.index, join(fx.dir, INDEX_FILE));
 	assert.match(await run(openTool, { id: 11, after: 1 }), /после:\n#13/);

@@ -8,7 +8,7 @@ import { configureHistory } from "../../src/plugins/history/locale.ts";
  * Entries shaped as the live durable store writes them (keys and nesting copied from the 09.11 snapshot), texts
  * anonymised. Ids are sparse and two conversations interleave, as in the store.
  */
-configureHistory({ timeZone: "Etc/GMT-5", owner: "Алекс" });
+configureHistory({ timeZone: "Etc/GMT-5", owner: "Макс" });
 const T0 = Date.UTC(2026, 10, 1, 9, 0); // 14:00 at UTC+5 (the zone the tests configure)
 const user = (id: number, conversationId: number, content: string, minute: number) => ({
 	id,

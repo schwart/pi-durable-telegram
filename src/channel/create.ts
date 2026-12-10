@@ -6,6 +6,7 @@ import type { Update } from "grammy/types";
 import { createCompactReportTask } from "../delivery/compact-report.ts";
 import { createDeliverTask } from "../delivery/task.ts";
 import type { DeliveryDeps } from "../delivery/types.ts";
+import { DEFAULT_STOP_WAIT_MS } from "../lanes/stop.ts";
 import type { Stt } from "../media/stt.ts";
 import type { PluginReport } from "../plugins/load.ts";
 import type { FatalHandler } from "../runtime/fatal.ts";
@@ -51,6 +52,8 @@ export type TelegramChannelOptions = {
 	readonly editRetryDelaysMs?: readonly number[];
 	/** The owner's channel hooks; plugins add to the set after the channel exists. Default: an empty set. */
 	readonly hooks?: ChannelHookSet;
+	/** Milliseconds `/stop sh` waits for helpers before sending an intermediate progress notice (default 30 s). */
+	readonly staffStopTimeoutMs?: number;
 };
 
 export interface TelegramChannel {
@@ -237,6 +240,7 @@ class Lifecycle {
 			onFatal: this.#d.onFatal,
 			now: () => new Date(),
 			plugins,
+			staffStopTimeoutMs: options.staffStopTimeoutMs ?? DEFAULT_STOP_WAIT_MS,
 		};
 	}
 

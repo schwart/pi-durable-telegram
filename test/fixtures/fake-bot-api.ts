@@ -13,6 +13,7 @@ export class FakeBotApi {
 	confirmed = 0;
 	failGetMe: number | undefined;
 	failGetUpdates: number | undefined;
+	readonly sendFaults: (429 | "lost_receipt")[] = [];
 	/** Files served by `getFile` and the file download route, by file id. */
 	readonly files = new Map<string, Uint8Array>();
 	#updates: Update[] = [];
@@ -55,7 +56,15 @@ export class FakeBotApi {
 		const method = /\/bot[^/]+\/([A-Za-z]+)/.exec(req.url ?? "")?.[1] ?? "";
 		const body = await readBody(req);
 		this.calls.push({ method, body });
-		const result = await this.#answer(method, body, () => req.socket.destroyed);
+		const fault = method === "sendMessage" ? this.sendFaults.shift() : undefined;
+		const result =
+			fault === 429
+				? { ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 1 } }
+				: await this.#answer(method, body, () => req.socket.destroyed);
+		if (fault === "lost_receipt") {
+			req.socket.destroy();
+			return;
+		}
 		res.writeHead(200, { "content-type": "application/json" });
 		res.end(JSON.stringify(result));
 	}

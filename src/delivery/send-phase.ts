@@ -9,11 +9,13 @@ import {
 	type Tx,
 	UserEntry,
 } from "@earendil-works/pi-durable";
-import { Buttons, Delivered, rememberButtons } from "../channel/docs.ts";
+import { Buttons, buttonMessageKey, Delivered, rememberButtons } from "../channel/docs.ts";
+import type { CompactionFailureTurn } from "../channel/hooks.ts";
 import { type Chunk, splitForTelegram } from "../format/chunk.ts";
 import { escapeHtml } from "../format/escape.ts";
 import { hasCallbackButtons, shortenButtonsData, splitRich, stripButtons } from "../format/rich.ts";
 import { errorSummary } from "../runtime/log.ts";
+import { text as uiText } from "../runtime/texts.ts";
 import { classifyTelegramError, isBadRequest, telegramErrorSummary } from "../telegram/errors.ts";
 import type { TelegramPort } from "../telegram/port.ts";
 import { checkAnswer, quietAnswer } from "./answer-check.ts";
@@ -33,8 +35,35 @@ export const EDIT_RETRY_DELAYS_MS: readonly number[] = [2000, 4000, 8000, 16000,
 export const STOPPED_TEXT = "⏹ stopped";
 export const SHARED_TEXT = "↑ answered above";
 export const EMPTY_TEXT = "(empty answer)";
+const COMPACTION_FAILURE = /^Compaction (?:failed|was aborted)\b/;
+const COMPACTION_TASK = /\[pi\.compaction (\d+)\]/;
 
 type Job = { task: Task; runtime: Runtime; context: Context; deps: DeliveryDeps; port: TelegramPort };
+
+function compactionFailureTurn(
+	job: Job,
+	outcome: Extract<Outcome, { kind: "unanswered" }>,
+): CompactionFailureTurn | undefined {
+	const detail = outcome.detail ?? "";
+	if (!COMPACTION_FAILURE.test(detail)) return undefined;
+	const input = job.task.input;
+	const owner = input.messageId !== undefined && input.laneBotId === undefined && input.requestId.startsWith("tg:");
+	const task = COMPACTION_TASK.exec(detail)?.[1];
+	return {
+		lane: "pi",
+		conversationId: job.runtime.conversationId as number,
+		chatId: input.chatId,
+		...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+		requestId: input.requestId,
+		input: typeof input.content === "string" ? input.content : "",
+		owner,
+		reason: outcome.reason,
+		detail,
+		deliveryTaskId: job.task.id,
+		...(task === undefined ? {} : { compactionTaskId: Number(task) }),
+		now: job.runtime.now(),
+	};
+}
 
 /**
  * Phase `send`: render the outcome and deliver it chunk by chunk with durable progress. Chunk 0 edits the preview
@@ -61,10 +90,18 @@ export async function sendPhase(task: Task, runtime: Runtime, context: Context, 
 	await finish(job, state);
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ported as it runs on the live install; kept flat to stay comparable
 async function renderOutcome(job: Job, state: SendState): Promise<Chunk[]> {
 	const { outcome, preview } = state;
 	if (outcome.kind === "answer") return renderAnswer(job, state, outcome.entryId);
 	if (outcome.kind === "shared") return preview === undefined ? [] : [plainChunk(SHARED_TEXT)];
+	const compaction = compactionFailureTurn(job, outcome);
+	if (compaction !== undefined) {
+		const decision = await job.deps.hooks?.compactionFailure?.(compaction);
+		if (decision?.suppress === true) return [];
+		if (typeof decision?.text === "string" && decision.text.trim() !== "") return [plainChunk(decision.text)];
+		return compaction.owner ? [plainChunk(uiText("compactionFailed"))] : [];
+	}
 	const text = unansweredText(outcome.reason, outcome.detail, job.deps.model);
 	if (text !== undefined) return [plainChunk(text)];
 	return outcome.reason === "aborted" && preview !== undefined ? [plainChunk(STOPPED_TEXT)] : [];
@@ -168,7 +205,11 @@ async function record(job: Job, state: SendState, index: number, sent: Sent, chu
 	if (sent.kind !== "sent" || markdown === undefined || !hasCallbackButtons(markdown)) await save(job, next);
 	else
 		await save(job, next, async (tx) =>
-			rememberButtons(await tx.doc(Buttons, job.runtime.conversationId), sent.messageId, markdown),
+			rememberButtons(
+				await tx.doc(Buttons, job.runtime.conversationId),
+				buttonMessageKey(job.task.input, sent.messageId),
+				markdown,
+			),
 		);
 	return next;
 }

@@ -1,17 +1,64 @@
 import { BACKGROUND_CONTEXT as BG } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
+import { type StillStoppingInfo, stopStaffRun } from "../../lanes/stop.ts";
+import { text as uiText } from "../../runtime/texts.ts";
 import { STOP_RESUME_RING_SIZE, StopResume } from "../docs.ts";
 import { recordKey } from "../intake.ts";
 import { type CommandScope, reply } from "../scope.ts";
+
+function formatStillStopping(pending: StillStoppingInfo): string {
+	const names = pending.helperIds.map((id) => `h${id}`).join(", ");
+	const helperPart =
+		pending.helperIds.length === 0
+			? undefined
+			: pending.helperIds.length === 1
+				? uiText("stopHelperOne", { names })
+				: uiText("stopHelperMany", { names });
+	if (pending.runPending && helperPart !== undefined) {
+		return uiText("stopStillRunAndHelpers", { helpers: helperPart });
+	}
+	if (pending.runPending) {
+		return uiText("stopStillRun");
+	}
+	if (helperPart !== undefined) {
+		return uiText(pending.helperIds.length === 1 ? "stopStillHelper" : "stopStillHelpers", { helpers: helperPart });
+	}
+	return uiText("stopStopping");
+}
+
+/** Stop the staff lane's active run and its helpers (`/stop sh`), keeping the owner's own run untouched and the lane silent. */
+async function stopStaffLane(scope: CommandScope): Promise<void> {
+	const result = await stopStaffRun(
+		scope.rt.harness,
+		{
+			now: Date.now,
+			stopRequestId: scope.key,
+			waitTimeoutMs: scope.rt.staffStopTimeoutMs,
+			onStillStopping: (pending) => reply(scope, formatStillStopping(pending)),
+		},
+		BG,
+	);
+	if (!result.active) {
+		await reply(scope, uiText("stopNotActive"));
+		return;
+	}
+	if (!result.stopped) {
+		await reply(scope, uiText("stopNothing"));
+		return;
+	}
+	await reply(scope, result.queued > 0 ? uiText("stopDoneQueued", { queued: result.queued }) : uiText("stopDone"));
+}
 
 /**
  * /stop and a draft's stop button: abort the task that owns the current run (and with it its tool tasks), not the
  * conversation, so queued messages stay; then a passive write gives the conversation a boundary to place them.
  * Messages steered into the stopped run after it started (`run.inputs` past the first) are recorded in `StopResume`
  * before the abort: their deliveries submit them again, so they are answered after the stop instead of dropped.
+ * `/stop sh` targets the quiet staff lane instead of the user's own conversation.
  */
-export async function runStop(scope: CommandScope): Promise<void> {
+export async function runStop(scope: CommandScope, args = ""): Promise<void> {
 	if (!(await recordKey(scope.conversation, scope.key, BG, scope.updateId))) return;
+	if (args.trim().toLowerCase() === "sh") return stopStaffLane(scope);
 	const { harness } = scope.rt;
 	const id = scope.conversation.id;
 	const live = async () => (await harness.snapshot(LiveDoc, id, BG))?.run;

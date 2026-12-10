@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT as BG } from "@earendil-works/chord/context";
 import type { AuthContext, MutableModels } from "@earendil-works/pi-ai";
-import { type ConversationId, createRegistry, Harness } from "@earendil-works/pi-durable";
+import { type ConversationId, createRegistry, defineExtension, Harness } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
@@ -13,6 +13,10 @@ import { FileCredentialStore } from "../auth/credential-store.ts";
 import { createTelegramChannel, type TelegramChannel } from "../channel/create.ts";
 import { ChannelHookSet } from "../channel/hooks.ts";
 import type { Config } from "../config/schema.ts";
+import { type LaneBot, prepareLaneBot } from "../lanes/bot.ts";
+import { prepareLanes } from "../lanes/extension.ts";
+import type { Lanes } from "../lanes/lanes.ts";
+import { stopWaitTimeoutMsFromEnv } from "../lanes/stop.ts";
 import { createDeepgramStt, deepgramEndpoint } from "../media/deepgram.ts";
 import { createOpenAiStt, withFallback } from "../media/openai-stt.ts";
 import type { Stt } from "../media/stt.ts";
@@ -21,10 +25,12 @@ import { cancelReminderTask } from "../plugins/reminders/task.ts";
 import type { FatalHandler } from "../runtime/fatal.ts";
 import { errorSummary, type Logger, silentLogger } from "../runtime/log.ts";
 import { ensurePrivateDir, makePrivate } from "../runtime/private-dir.ts";
+import { textsProblems } from "../runtime/texts.ts";
 import type { TelegramPort } from "../telegram/port.ts";
 import { createEmptyAnswerExtension } from "./empty-answer.ts";
 import { createAgentModels, resolveModel, StartupError } from "./models.ts";
 import { createPromptExtension } from "./prompt.ts";
+import { openRequestUsage } from "./request-usage.ts";
 import { createSettings } from "./settings.ts";
 import { buildSafeEnv } from "./tools/bash.ts";
 import { createWorkspaceTools } from "./tools/workspace-tools.ts";
@@ -35,6 +41,9 @@ export type Agent = {
 	readonly channel: TelegramChannel;
 	readonly config: Config;
 	readonly plugins: LoadedPlugins;
+	/** Lanes (`PI_LANES=1`): `pi-intake` socket and the quiet staff lane; the caller starts them after the channel. */
+	readonly lanes?: Lanes;
+	readonly laneBot?: LaneBot;
 };
 
 export type OpenAgentDeps = {
@@ -66,28 +75,45 @@ export async function openAgent(config: Config, deps: OpenAgentDeps = {}): Promi
 	await ensurePrivateDir(config.dataDir);
 	const models = deps.models ?? (await defaultModels(config, deps.authContext));
 	const ref = { provider: config.provider, modelId: config.modelId };
-	const model = resolveModel(models, ref, config.thinkingLevel);
+	resolveModel(models, ref, config.thinkingLevel);
 	if ((await models.checkAuth(config.provider)) === undefined) {
 		throw new StartupError(`not logged in: run \`pi-durable-telegram login ${config.provider}\``, 4);
 	}
+	const env = deps.pluginEnv ?? process.env;
+	warnTextsProblems(log);
+	const staffStopTimeoutMs = stopWaitTimeoutMsFromEnv(env, log);
 	const hooks = new ChannelHookSet();
+	const stt = deps.stt ?? sttFor(config);
+	const now = deps.now ?? Date.now;
+	const defaults = { model: ref, thinkingLevel: config.thinkingLevel, cwd: config.workdir };
+	const delivery = {
+		model: ref,
+		rich: config.telegramRich === "auto",
+		log,
+		...optional({ previewIntervalMs: deps.previewIntervalMs, editRetryDelaysMs: deps.editRetryDelaysMs }),
+	};
+	const laneBot = prepareLaneBot(env, config, {
+		...delivery,
+		defaults,
+		stt,
+		now,
+		onFatal: deps.onFatal ?? ((reason) => log.error("fatal", { reason })),
+		...optional({ downloadLimit: deps.limits?.downloadBytes }),
+	});
 	const channel = createTelegramChannel({
+		...delivery,
 		hooks,
 		botToken: config.botToken,
 		allowedUserIds: config.allowedUserIds,
 		workdir: config.workdir,
-		model: ref,
 		thinkingLevel: config.thinkingLevel,
 		apiRoot: config.telegramApiRoot,
-		rich: config.telegramRich === "auto",
-		log,
 		models,
+		staffStopTimeoutMs,
 		...optional({
-			stt: deps.stt ?? sttFor(config),
+			stt,
 			port: deps.port,
 			onFatal: deps.onFatal,
-			previewIntervalMs: deps.previewIntervalMs,
-			editRetryDelaysMs: deps.editRetryDelaysMs,
 			limits: deps.limits,
 		}),
 	});
@@ -105,11 +131,13 @@ export async function openAgent(config: Config, deps: OpenAgentDeps = {}): Promi
 	);
 	registry.install(createEmptyAnswerExtension());
 	registry.install(channel.extension);
+	const startLanes = prepareLanes(env, registry, { piWorkdir: config.workdir, log, activity: laneBot.activity });
+	registry.install(defineExtension({ name: "lane-bot", tasks: [laneBot.task, laneBot.activity.task] }));
 	const snapshot = registry.snapshot();
 	const names = [...snapshot.installed(), ...snapshot.tools().map((entry) => entry.tool)].map((x) => x.name);
 	const taken = new Set([...names, ...snapshot.sections().map((entry) => `section:${entry.section.key}`)]);
-	const env = deps.pluginEnv ?? process.env;
 	let harness: Harness;
+	const harnessReady: ((ready: Harness) => void)[] = [];
 	const base = {
 		telegram: { port: () => channel.port, rich: channel.rich },
 		cancelReminder: (conversationId: ConversationId, id: string, context: Context) =>
@@ -119,31 +147,62 @@ export async function openAgent(config: Config, deps: OpenAgentDeps = {}): Promi
 		dataDir: config.dataDir,
 		log,
 		models,
-		now: deps.now ?? Date.now,
+		now,
 		channel: (registered: Parameters<ChannelHookSet["register"]>[0]) => hooks.register(registered),
+		onHarness: (ready: (opened: Harness) => void) => harnessReady.push(ready),
 	};
 	const plugins = await loadPlugins(config.plugins, base, taken, (extension) => registry.install(extension));
 	const database = join(config.dataDir, DATABASE_FILE);
+	let usage: Awaited<ReturnType<typeof openRequestUsage>> | undefined;
 	const failed = async (error: unknown): Promise<never> => {
+		usage?.close();
+		usage = undefined;
 		await plugins.close();
 		throw error;
 	};
+	usage = await openRequestUsage(config.dataDir, models, log).catch(failed);
 	const storage = await openNodeSqliteStorage(database).catch(failed);
 	await makePrivate([database, `${database}-wal`, `${database}-shm`]).catch(failed);
 	harness = await Harness.open(
 		storage,
 		{
-			models,
+			models: usage.models,
 			registry,
-			settings: createSettings({ ...optional({ contextCap: config.contextCap }), contextWindow: model.contextWindow }),
+			settings: createSettings({ ...optional({ contextCap: config.contextCap }), models: models.getModels() }),
 			env: (target) => new NodeExecutionEnv({ cwd: target.cwd ?? config.workdir }),
 			onReport: (report) => log.warn("harness_report", { kind: report.kind, error: errorSummary(report.error) }),
 			...optional({ now: deps.now }),
 		},
 		BG,
 	).catch(failed);
+	void harness.closed.then(() => {
+		usage?.close();
+		usage = undefined;
+	});
+	notifyHarnessReady(harnessReady.splice(0), harness, log);
 	await checkTasks(harness).catch(failed);
-	return { harness, models, channel, config, plugins };
+	const lanes = startLanes({
+		harness,
+		storage,
+		registry,
+		log,
+		config,
+		now: deps.now,
+		stopTimeoutMs: staffStopTimeoutMs,
+	});
+	if (lanes !== undefined) await lanes.prepareOnOpen(BG).catch(failed);
+	return { harness, models, channel, config, plugins, ...optional({ lanes, laneBot: laneBot.open(harness, lanes) }) };
+}
+
+/** Give plugins the opened Harness; one failing listener must not stop the agent. */
+function notifyHarnessReady(ready: readonly ((harness: Harness) => void)[], harness: Harness, log: Logger): void {
+	for (const listener of ready) {
+		try {
+			listener(harness);
+		} catch (error) {
+			log.warn("plugin_problem", { plugin: "harness-ready", reason: errorSummary(error) });
+		}
+	}
 }
 
 /** pi-durable's Photon image processor (WebAssembly, in a worker thread), or undefined when it cannot load. */
@@ -197,4 +256,9 @@ async function checkTasks(harness: Harness): Promise<void> {
 	if (blocked.length === 0) return;
 	await harness.close(BG);
 	throw new StartupError(`unfinished tasks without a definition: ${[...new Set(blocked)].join(", ")}`, 1);
+}
+
+/** Problems reading `PI_TEXTS`, logged once at startup; the defaults stay in force. */
+function warnTextsProblems(log: Logger): void {
+	for (const problem of textsProblems()) log.warn("texts_setting_invalid", { problem });
 }

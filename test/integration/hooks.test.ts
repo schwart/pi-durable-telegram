@@ -171,3 +171,61 @@ test("keepQuiet still applies after a check that did not ask for a rewrite; rule
 	assert.deepEqual(port.textsIn(CHAT), ["🟢 good"]);
 	assert.ok(t.logs.some((line) => line.includes("answer_check_rewrite") && line.includes("color")));
 });
+
+test("T2068: allowQuiet rewrite keeps a machine turn quiet when rewritten to 🔇", async () => {
+	const faux = newFaux();
+	const seen: string[] = [];
+	faux.setResponses([
+		fauxAssistantMessage("Служебная проза без значка."),
+		observe((messages) => seen.push(lastUserText(messages)), fauxAssistantMessage("🔇 Проверено, сохранений нет.")),
+	]);
+	const { t, port } = await setup(
+		faux,
+		`{ keepQuiet: (turn) => turn.text.trim().startsWith("🔇") && turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder")),
+		   checkAnswer: (turn) => {
+		     const machine = turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder"));
+		     if (!machine || turn.text.trim().startsWith("🔇") || turn.text.trim().startsWith("🔴")) return undefined;
+		     return { request: "машинный ход: 🔇 одной строкой", rules: ["machine-quiet"], allowQuiet: true };
+		   } }`,
+	);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 1, "[reminder r279436] check"));
+	await waitFor(() => t.logs.some((line) => line.includes("quiet_answer_kept")));
+	await delivered(t);
+	assert.deepEqual(seen, ["машинный ход: 🔇 одной строкой"]);
+	assert.deepEqual(port.textsIn(CHAT), [], "rewritten 🔇 machine answer must not reach Telegram");
+	assert.ok(!t.logs.some((line) => line.includes("answer_check_second_failure")));
+});
+
+test("T2068: allowQuiet rewrite still sends an urgent 🔴 alert rewritten on a machine turn", async () => {
+	const faux = newFaux();
+	faux.setResponses([
+		fauxAssistantMessage("Оплата зависла у клиента."),
+		fauxAssistantMessage("🔴 У клиента Elemis зависла оплата."),
+	]);
+	const { t, port } = await setup(
+		faux,
+		`{ keepQuiet: (turn) => turn.text.trim().startsWith("🔇") && turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder")),
+		   checkAnswer: (turn) => {
+		     const machine = turn.inputs.length > 0 && turn.inputs.every((i) => i.startsWith("[reminder"));
+		     if (!machine || turn.text.trim().startsWith("🔇") || turn.text.trim().startsWith("🔴")) return undefined;
+		     return { request: "машинный ход: 🔇 одной строкой", rules: ["machine-quiet"], allowQuiet: true };
+		   } }`,
+	);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 1, "[reminder r1] check"));
+	await delivered(t);
+	assert.deepEqual(port.textsIn(CHAT), ["🔴 У клиента Elemis зависла оплата."]);
+});
+
+test("T2068: normal owner rewrite still goes out even when rewritten to 🔇", async () => {
+	const faux = newFaux();
+	faux.setResponses([fauxAssistantMessage("bad"), fauxAssistantMessage("🔇 stubborn")]);
+	const { t, port } = await setup(
+		faux,
+		`{ keepQuiet: (turn) => turn.text.trim().startsWith("🔇"),
+		   checkAnswer: (turn) => turn.text.startsWith("🟢") ? undefined : { request: "use 🟢", rules: ["color"] } }`,
+	);
+	await t.agent.channel.handleUpdate(textUpdate(CHAT, 1, "owner question"));
+	await delivered(t);
+	assert.deepEqual(port.textsIn(CHAT), ["🔇 stubborn"]);
+	assert.ok(t.logs.some((line) => line.includes("answer_check_second_failure")));
+});

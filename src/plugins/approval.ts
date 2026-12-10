@@ -120,6 +120,8 @@ async function ask(
 	log: Ctx["log"],
 	context: Context,
 ): Promise<ToolExecutionResult | ToolPark> {
+	const chatId = await chatOf(api, context);
+	if (chatId === 0) return { ...text("No Telegram chat is bound to this conversation."), isError: true };
 	let until = api.now() + settings.timeoutMs;
 	let asked = false;
 	await api.commit(async (tx) => {

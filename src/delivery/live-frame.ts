@@ -2,7 +2,15 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { LiveState } from "@earendil-works/pi-durable";
 import { toolHint } from "./hints.ts";
 
-export type LiveFrame = { readonly mine: boolean; readonly text: string; readonly hint: string | undefined };
+export type LiveFrame = {
+	readonly mine: boolean;
+	readonly text: string;
+	readonly hint: string | undefined;
+	/** A compaction runs inside this run (T2585). */
+	readonly compacting: boolean;
+	/** The run's key: its first input (T2585). */
+	readonly run: string | undefined;
+};
 
 type Part = { type: string; text?: string; id?: string; name?: string; arguments?: JsonValue };
 
@@ -20,13 +28,15 @@ export class LiveTracker {
 
 	update(live: Readonly<LiveState> | null): LiveFrame {
 		const mine = live?.run?.inputs.includes(this.#submissionId as never) === true;
-		if (!mine || live === null) return { mine: false, text: "", hint: undefined };
+		if (!mine || live === null) return { mine: false, text: "", hint: undefined, compacting: false, run: undefined };
 		const parts = (live.generation?.message?.content ?? []) as readonly Part[];
 		for (const part of parts) {
 			if (part.type === "toolCall" && part.id !== undefined) this.#args.set(part.id, part.arguments ?? null);
 		}
 		const text = parts.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("");
-		return { mine, text, hint: this.#hint(live) };
+		// T2585: a compaction inside this run keeps the indicator with its own line; `run` keys one indicator per run.
+		const compacting = (live.compactions?.length ?? 0) > 0;
+		return { mine, text, hint: this.#hint(live), compacting, run: String(live.run.inputs[0]) };
 	}
 
 	#hint(live: Readonly<LiveState>): string | undefined {

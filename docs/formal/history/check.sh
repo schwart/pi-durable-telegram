@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # TLC on the main model and every mutant. Each .cfg starts with "\* EXPECT: pass" or "\* EXPECT: <invariant>":
 # the main model must find no error, a mutant must break exactly the named invariant or property.
-# Exit 0 only when every run ends as expected. Run on the ora stand only (law of 08.11).
-# ORA-TLC-LOCK (pi 09.11): java starts only on ora and only while this script holds one of the shared
-# slots ~/ci/locks/tlc-1.lock or tlc-2.lock (flock). Not ora -> rc=2; no slot within TLC_LOCK_WAIT s -> rc=75.
+# Exit 0 only when every run ends as expected.
+# TLC-LOCK: java starts only while this script holds one of the shared slots $TLC_LOCK_DIR/tlc-1.lock or
+# tlc-2.lock (flock), and, when TLC_HOST is set, only on that host. Wrong host or no slot files -> rc=2;
+# no slot within TLC_LOCK_WAIT s -> rc=75.
 # The slot is held for all runs (main model and mutants, one after another) and is released on exit or signal.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -16,14 +17,15 @@ case "$WORKERS" in ''|*[!0-9]*|0) WORKERS=2 ;; esac
 [ "$WORKERS" -gt 2 ] && WORKERS=2
 case "$LOCK_WAIT" in ''|*[!0-9]*) LOCK_WAIT=1800 ;; esac
 
+WANT_HOST=${TLC_HOST:-}
 host=$(hostname 2>/dev/null); host=${host%%.*}
-if [ "$host" != ora ] || [ ! -f "$LOCK_DIR/tlc-1.lock" ] || [ ! -f "$LOCK_DIR/tlc-2.lock" ]; then
-	echo "TLC только на ora под замком (ORA-TLC-LOCK): host=${host:-?}, $LOCK_DIR/tlc-{1,2}.lock не найдены или не ora; java не запускалась" >&2
+if { [ -n "$WANT_HOST" ] && [ "$host" != "$WANT_HOST" ]; } || [ ! -f "$LOCK_DIR/tlc-1.lock" ] || [ ! -f "$LOCK_DIR/tlc-2.lock" ]; then
+	echo "TLC only under the lock (TLC-LOCK): host=${host:-?} (wanted ${WANT_HOST:-any}), $LOCK_DIR/tlc-{1,2}.lock; java not started" >&2
 	exit 2
 fi
 
 # Open the slot files read-only: never create, truncate or replace them.
-exec 8<"$LOCK_DIR/tlc-1.lock" 9<"$LOCK_DIR/tlc-2.lock" || { echo "ORA-TLC-LOCK: слоты в $LOCK_DIR не открываются; java не запускалась" >&2; exit 2; }
+exec 8<"$LOCK_DIR/tlc-1.lock" 9<"$LOCK_DIR/tlc-2.lock" || { echo "TLC-LOCK: cannot open the slots in $LOCK_DIR; java not started" >&2; exit 2; }
 slot=
 deadline=$(( $(date +%s) + LOCK_WAIT ))
 while :; do
@@ -33,7 +35,7 @@ while :; do
 	sleep 1
 done
 if [ -z "$slot" ]; then
-	echo "ORA-TLC-LOCK: оба слота $LOCK_DIR/tlc-{1,2}.lock заняты дольше ${LOCK_WAIT} с; отказ, java не запускалась" >&2
+	echo "TLC-LOCK: both slots $LOCK_DIR/tlc-{1,2}.lock busy longer than ${LOCK_WAIT} s; refused, java not started" >&2
 	exit 75
 fi
 echo "lock: взят $LOCK_DIR/tlc-$slot.lock (pid $$)"

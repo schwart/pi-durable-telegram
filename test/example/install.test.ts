@@ -25,7 +25,7 @@ test("INF-18: a packed asset installs all four fixes into a clean npm project", 
 		npm(["install", join(dir, result.filename), "--no-audit", "--no-fund", "--foreground-scripts"], dir);
 		const installed = join(dir, "node_modules/pi-durable-telegram");
 		const read = (path: string) => readFileSync(join(installed, path), "utf8");
-		assert.match(read("dist/delivery/wait-phase.js"), /whenBusy: "steer"/);
+		assert.match(read("dist/delivery/wait-phase.js"), /whenBusy: input\.whenBusy \?\? "steer"/);
 		assert.match(read("dist/agent/settings.js"), /maxRetries: 5, baseDelayMs: 5000, maxAgentDelayMs: 60000/);
 		assert.match(
 			read("dist/channel/handlers.js"),
@@ -36,6 +36,9 @@ test("INF-18: a packed asset installs all four fixes into a clean npm project", 
 		const patched = readFileSync(target, "utf8");
 		assert.match(patched, /attempt <= 3/);
 		assert.match(patched, /authRotation \? 10000 \* 2 \*\* \(attempt - 1\)/);
+		assert.match(patched, /createCompaction may read an existing task/);
+		const compaction = readFileSync(join(dirname(target), "compaction.js"), "utf8");
+		assert.match(compaction, /PI_COMPACT_LENGTH_ATTEMPTS/);
 		const local = join(dirname(require.resolve("@earendil-works/pi-durable")), "harness/generation.js");
 		assert.equal(
 			hash(patched),

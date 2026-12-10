@@ -20,7 +20,7 @@ const ZONES = [
 	"UTC",
 	"Europe/Berlin",
 	"America/New_York",
-	"Asia/Tashkent",
+	"Asia/Karachi",
 	"Asia/Kolkata",
 	"Australia/Lord_Howe",
 	"Pacific/Chatham",
@@ -38,16 +38,16 @@ const local = fc.record({
 const zone = fc.constantFrom(...ZONES);
 
 test("parseAt examples: local time in the zone, offsets, DST gap and overlap, junk", () => {
-	assert.equal(parseAt("2026-10-15T09:00", "Asia/Tashkent"), Date.UTC(2026, 9, 15, 4, 0));
-	assert.equal(parseAt("2026-10-15 09:00:30", "Asia/Tashkent"), Date.UTC(2026, 9, 15, 4, 0));
-	assert.equal(parseAt("2026-10-15T09:00Z", "Asia/Tashkent"), Date.UTC(2026, 9, 15, 9, 0));
+	assert.equal(parseAt("2026-10-15T09:00", "Asia/Karachi"), Date.UTC(2026, 9, 15, 4, 0));
+	assert.equal(parseAt("2026-10-15 09:00:30", "Asia/Karachi"), Date.UTC(2026, 9, 15, 4, 0));
+	assert.equal(parseAt("2026-10-15T09:00Z", "Asia/Karachi"), Date.UTC(2026, 9, 15, 9, 0));
 	assert.equal(parseAt("2026-10-15T09:00+0300", "UTC"), Date.UTC(2026, 9, 15, 6, 0));
 	assert.equal(parseAt("2026-10-15T09:00-05:30", "UTC"), Date.UTC(2026, 9, 15, 14, 30));
 	assert.throws(() => parseAt("2027-03-28T02:30", "Europe/Berlin"), /does not exist in Europe\/Berlin/);
 	assert.equal(formatLocal(parseAt("2026-10-25T02:30", "Europe/Berlin"), "Europe/Berlin"), "Sun 2026-10-25 02:30");
 	for (const junk of ["tomorrow", "2026-02-30T10:00", "2026-10-15", "2026-13-01T10:00Z", "15.10.2026 09:00"])
 		assert.throws(() => parseAt(junk, "UTC"), Error, junk);
-	assert.equal(formatLocal(Date.UTC(2026, 9, 14, 7, 2), "Asia/Tashkent"), "Wed 2026-10-14 12:02");
+	assert.equal(formatLocal(Date.UTC(2026, 9, 14, 7, 2), "Asia/Karachi"), "Wed 2026-10-14 12:02");
 });
 
 test("parseEvery: the fixed words and minutes from 5", () => {
@@ -66,11 +66,11 @@ test("nextOccurrence examples: DST fall-back keeps 09:00, missed days collapse, 
 	const due = Date.UTC(2026, 9, 24, 7, 0); // Sat 09:00 CEST
 	assert.equal(nextOccurrence(berlin, due, due), Date.UTC(2026, 9, 25, 8, 0)); // Sun 09:00 CET
 	assert.equal(nextOccurrence(berlin, due, due + 3 * DAY), Date.UTC(2026, 9, 27, 8, 0)); // that day's 09:00 CET is still ahead
-	const fri = Date.UTC(2026, 9, 16, 4, 0); // Fri 09:00 in Tashkent
-	const tashkent = { every: "weekdays" as const, wall: "09:00", tz: "Asia/Tashkent" };
-	assert.equal(nextOccurrence(tashkent, fri, fri + MINUTE), Date.UTC(2026, 9, 19, 4, 0)); // Mon
-	assert.equal(nextOccurrence({ ...tashkent, every: "weekly" }, fri, fri), Date.UTC(2026, 9, 23, 4, 0));
-	assert.equal(nextOccurrence({ ...tashkent, every: 30 }, fri, fri + 95 * MINUTE), fri + 120 * MINUTE);
+	const fri = Date.UTC(2026, 9, 16, 4, 0); // Fri 09:00 in Karachi
+	const karachi = { every: "weekdays" as const, wall: "09:00", tz: "Asia/Karachi" };
+	assert.equal(nextOccurrence(karachi, fri, fri + MINUTE), Date.UTC(2026, 9, 19, 4, 0)); // Mon
+	assert.equal(nextOccurrence({ ...karachi, every: "weekly" }, fri, fri), Date.UTC(2026, 9, 23, 4, 0));
+	assert.equal(nextOccurrence({ ...karachi, every: 30 }, fri, fri + 95 * MINUTE), fri + 120 * MINUTE);
 	assert.equal(nextOccurrence({ wall: "09:00", tz: "UTC" }, fri, fri), undefined);
 	const firstOfTwo = Date.UTC(2026, 9, 25, 0, 30); // Sun 02:30 CEST; 02:30 CET comes an hour later
 	const repeated = { every: "daily" as const, wall: "02:30", tz: "Europe/Berlin" };

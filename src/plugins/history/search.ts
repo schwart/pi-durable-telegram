@@ -193,7 +193,7 @@ function spellingWords(raw: string): string[] {
 
 /**
  * A thesaurus row's name and spellings, each as written; none for a line that is no row or a table's header. A table's
- * name cell often goes on to describe the name (`сервер ora (…); также foobar.com`): only its first part is the name.
+ * name cell often goes on to describe the name (`сервер kiwi (…); также foobar.com`): only its first part is the name.
  */
 function rowOf(line: string, next: string): { name: string; spellings: string } | undefined {
 	const item = THESAURUS_LINE.exec(line);

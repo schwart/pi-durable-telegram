@@ -8,6 +8,8 @@ export type GrammyPortOptions = {
 	readonly apiRoot: string;
 	/** The bot's API instance (with retries); a separate instance without retries serves `fast` calls. */
 	readonly api?: Api;
+	/** Only advertise native stop where the channel consumes stopped_message_generation. */
+	readonly canStopDrafts?: boolean;
 };
 
 /** Create the retrying Bot API client the bot and the port share. */
@@ -27,12 +29,12 @@ export function createGrammyPort(options: GrammyPortOptions): TelegramPort {
 		sendMessage: (chatId, text, o, signal) =>
 			o.rich === true
 				? guard("sendRichMessage", async () => {
-						const sent = await pick(o).sendRichMessage(chatId, { markdown: text }, replyExtra(o), gs(signal));
+						const sent = await pick(o).sendRichMessage(chatId, { markdown: text }, replyExtra(o), grammySignal(signal));
 						return sent.message_id;
 					})
 				: guard(
 						"sendMessage",
-						async () => (await pick(o).sendMessage(chatId, text, sendExtra(o), gs(signal))).message_id,
+						async () => (await pick(o).sendMessage(chatId, text, sendExtra(o), grammySignal(signal))).message_id,
 					),
 		editMessageText: (chatId, messageId, text, o, signal) =>
 			guard("editMessageText", async () => {
@@ -42,34 +44,42 @@ export function createGrammyPort(options: GrammyPortOptions): TelegramPort {
 					messageId,
 					content,
 					o.html === true ? { parse_mode: "HTML" } : {},
-					gs(signal),
+					grammySignal(signal),
 				);
 			}),
 		sendDraft: (chatId, draftId, markdown, signal) =>
 			guard("sendRichMessageDraft", async () => {
-				await fast.sendRichMessageDraft(chatId, draftId, { markdown }, { can_stop: true }, gs(signal));
+				await fast.sendRichMessageDraft(
+					chatId,
+					draftId,
+					{ markdown },
+					{ can_stop: options.canStopDrafts ?? true },
+					grammySignal(signal),
+				);
 			}),
-		answerCallbackQuery: (queryId) =>
+		answerCallbackQuery: (queryId, signal) =>
 			guard("answerCallbackQuery", async () => {
-				await fast.answerCallbackQuery(queryId);
+				await fast.answerCallbackQuery(queryId, {}, grammySignal(signal));
 			}),
 		sendChatAction: (chatId, action: ChatAction, signal) =>
 			guard("sendChatAction", async () => {
-				await fast.sendChatAction(chatId, action, {}, gs(signal));
+				await fast.sendChatAction(chatId, action, {}, grammySignal(signal));
 			}),
 		sendPhoto: (chatId, path, caption, signal) =>
 			guard(
 				"sendPhoto",
-				async () => (await api.sendPhoto(chatId, new InputFile(path), captionExtra(caption), gs(signal))).message_id,
+				async () =>
+					(await api.sendPhoto(chatId, new InputFile(path), captionExtra(caption), grammySignal(signal))).message_id,
 			),
 		sendDocument: (chatId, path, caption, signal) =>
 			guard(
 				"sendDocument",
-				async () => (await api.sendDocument(chatId, new InputFile(path), captionExtra(caption), gs(signal))).message_id,
+				async () =>
+					(await api.sendDocument(chatId, new InputFile(path), captionExtra(caption), grammySignal(signal))).message_id,
 			),
 		getFile: (fileId, signal) =>
 			guard("getFile", async () => {
-				const file = await api.getFile(fileId, gs(signal));
+				const file = await api.getFile(fileId, grammySignal(signal));
 				if (file.file_path === undefined) throw new TelegramApiError("getFile", 400, "file has no download path");
 				return file.file_size === undefined ? { path: file.file_path } : { path: file.file_path, size: file.file_size };
 			}),
@@ -84,7 +94,7 @@ export function createGrammyPort(options: GrammyPortOptions): TelegramPort {
 type GrammySignal = Parameters<Api["getFile"]>[1];
 
 /** grammY types signals with the abort-controller polyfill; native signals work at runtime. */
-function gs(signal: AbortSignal | undefined): GrammySignal {
+export function grammySignal(signal: AbortSignal | undefined): GrammySignal {
 	return signal as unknown as GrammySignal;
 }
 
@@ -92,6 +102,7 @@ function sendExtra(options: SendOptions) {
 	return {
 		...(options.html === true ? { parse_mode: "HTML" as const } : {}),
 		...replyExtra(options),
+		...(options.silent === true ? { disable_notification: true } : {}),
 		link_preview_options: { is_disabled: true },
 	};
 }

@@ -17,8 +17,8 @@ import { FakeTelegram } from "../helpers/fake-telegram.ts";
 import { textOf, toolCall } from "../helpers/faux-steps.ts";
 import { textUpdate } from "../helpers/updates.ts";
 
-const TZ = "Asia/Tashkent"; // UTC+5, no DST
-/** Wed 2026-10-14 12:02 in Tashkent. */
+const TZ = "Asia/Karachi"; // UTC+5, no DST
+/** Wed 2026-10-14 12:02 in Karachi. */
 const T0 = Date.UTC(2026, 9, 14, 7, 2);
 const DAY = 24 * 60 * 60_000;
 
@@ -118,31 +118,31 @@ test("T-remind-ops: add, list and cancel; wrong input is an error for the model;
 	await waitFor(() => port.textsIn(CHAT).includes("done"), { what: "done" });
 	const id = firstId();
 	const later = /Reminder (r\d+)/.exec(results[3]?.text ?? "")?.[1];
-	assert.match(results[0]?.text ?? "", /^Reminder r\d+: Thu 2026-10-15 09:00 \(Asia\/Tashkent\), then daily\.$/);
+	assert.match(results[0]?.text ?? "", /^Reminder r\d+: Thu 2026-10-15 09:00 \(Asia\/Karachi\), then daily\.$/);
 	assert.deepEqual(
 		results.map((r) => r.error),
 		[false, true, true, false, true, false, false, true, false],
 	);
 	assert.match(results[1]?.text ?? "", /add needs exactly one of at or in/);
 	assert.match(results[2]?.text ?? "", /Wed 2026-10-14 11:00 is in the past; now is Wed 2026-10-14 12:02/);
-	assert.equal(results[3]?.text, `Reminder ${later}: Wed 2026-10-14 13:02 (Asia/Tashkent).`);
+	assert.equal(results[3]?.text, `Reminder ${later}: Wed 2026-10-14 13:02 (Asia/Karachi).`);
 	assert.match(results[4]?.text ?? "", /every must be daily, weekdays, weekly or a number of minutes/);
 	assert.equal(
 		results[5]?.text,
-		`Now: Wed 2026-10-14 12:02 (Asia/Tashkent)\n${later}  Wed 2026-10-14 13:02  in an hour\n` +
+		`Now: Wed 2026-10-14 12:02 (Asia/Karachi)\n${later}  Wed 2026-10-14 13:02  in an hour\n` +
 			`${id}  Thu 2026-10-15 09:00, then daily  call mom`,
 	);
 	assert.equal(results[6]?.text, `Cancelled ${id}: call mom`);
 	assert.match(results[7]?.text ?? "", /no reminder "__proto__"; see op list/);
 	assert.equal(
 		results[8]?.text,
-		`Now: Wed 2026-10-14 12:02 (Asia/Tashkent)\n${later}  Wed 2026-10-14 13:02  in an hour`,
+		`Now: Wed 2026-10-14 12:02 (Asia/Karachi)\n${later}  Wed 2026-10-14 13:02  in an hour`,
 	);
 
 	const doc = await t.agent.harness.snapshot(Reminders, await conversationId(t.agent.harness), BG);
 	assert.deepEqual(Object.keys(doc?.items ?? {}), [later]);
 	assert.equal(doc?.items[later ?? ""]?.next, T0 + 60 * 60_000);
-	assert.match(prompt, /<reminders>\nToday is Wed 2026-10-14, time zone Asia\/Tashkent\.\n/);
+	assert.match(prompt, /<reminders>\nToday is Wed 2026-10-14, time zone Asia\/Karachi\.\n/);
 	const body = /<reminders>\n([\s\S]*?)\n<\/reminders>/.exec(prompt)?.[1] ?? "";
 	assert.ok(body.split("\n").length <= 6, body);
 });
@@ -226,7 +226,7 @@ test("T-remind-missed: reminders missed while down fire once, late; a daily one 
 	);
 	const conversation = await conversationId(t2.agent.harness);
 	const items = Object.values((await t2.agent.harness.snapshot(Reminders, conversation, BG))?.items ?? {});
-	const sunday = Date.UTC(2026, 9, 18, 4, 30); // Sun 09:30 in Tashkent
+	const sunday = Date.UTC(2026, 9, 18, 4, 30); // Sun 09:30 in Karachi
 	assert.deepEqual(
 		items.map((r) => [r.text, r.next]),
 		[["standup", sunday]],

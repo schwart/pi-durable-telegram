@@ -58,8 +58,8 @@ const THESAURUS = `# Тезаурус
 Формат: \`- **Имя** — синонимы/опечатки | что это | где лежит | слова для поиска\`
 
 ## Клиенты
-- **L&#39;Orangerie** — Лранжери, Лоранжери, Lorangerie, «Оранжери-магазин» (голос: оранжери?) | клиент, перенос базы | вольт | карты
-- **Борей** — Boreas/Борей-склад, \`~/dev/boreas\` | склад | — | склад
+- **L&#39;Aurora** — Лурора, Лаурора, Laurora, «Аурора-магазин» (голос: аурора?) | клиент, перенос базы | вольт | карты
+- **Кедр** — Kedros/Кедр-склад, \`~/dev/kedros\` | склад | — | склад
 - **Пустая** — | без синонимов | — | —
 - **Проза (тенант)** — магазин на платформе без вертикальной черты.
 - **Чек 41447369** — 41447369, зависший чек | черновик | — | —
@@ -71,8 +71,8 @@ const TABLE = `
 | Как в тексте (голос/опечатка) | Канон |
 |---|---|
 | тла, ТейЛ Плюс, TLAP+ | TLA+ |
-| ora, Ора, Oracle | сервер ora (Oracle ARM, США): 🟥 РОЛЬ — стенд проверок shopx и ещё много слов |
-| Морента | Morento |
+| kiwi, Киви, Kiwix | сервер kiwi (Kiwix ARM, США): 🟥 РОЛЬ — стенд проверок shopx и ещё много слов |
+| Солента | Solento |
 | Лонгрид | |
 `;
 
@@ -157,24 +157,24 @@ test("H-variant-exact: numbers and identifiers stay exact inside the ~ level", (
 test("H-thesaurus-parse: name and spellings before the first |, no notes, no prose lines", () => {
 	const t = parseThesaurus(THESAURUS);
 	assert.deepEqual(t.groups, [
-		["l orangerie", "l 39 orangerie", "лранжери", "лоранжери", "lorangerie", "оранжери магазин"],
-		["борей", "boreas", "борей склад"],
+		["l aurora", "l 39 aurora", "лурора", "лаурора", "laurora", "аурора магазин"],
+		["кедр", "kedros", "кедр склад"],
 		["чек 41447369", "зависший чек"],
 	]);
-	assert.ok(!t.groups.flat().includes("оранжери"), "the voice note in brackets is not a spelling");
+	assert.ok(!t.groups.flat().includes("аурора"), "the voice note in brackets is not a spelling");
 });
 
 test("H-thesaurus-table: rows of the two-column table are groups, the name in the right cell; no header", () => {
 	const t = parseThesaurus(THESAURUS + TABLE);
 	assert.deepEqual(t.groups.slice(3), [
 		["tla", "тла", "тейл плюс", "tlap"],
-		["ora", "ора", "oracle"],
-		["morento", "морента"],
+		["kiwi", "киви", "kiwix"],
+		["solento", "солента"],
 	]);
 	assert.ok(!t.groups.flat().includes("канон"), "the header row is no group");
 	assert.ok(!t.groups.flat().some((s) => s.includes("стенд")), "a long description of the name is no spelling");
-	const { ix } = indexed([userRecord(50, "тестовый стенд на Oracle уже есть"), userRecord(51, "стенд для склада")]);
-	const found = search(ix, { query: "стенд на ора есть" }, DEFAULT_SETTINGS, t);
+	const { ix } = indexed([userRecord(50, "тестовый стенд на Kiwix уже есть"), userRecord(51, "стенд для склада")]);
+	const found = search(ix, { query: "стенд на киви есть" }, DEFAULT_SETTINGS, t);
 	assert.deepEqual([found.hits[0]?.entryId, found.hits[0]?.match], [50, "~"], "a voice spelling from the table");
 });
 
@@ -182,7 +182,7 @@ test("H-thesaurus-table: rows of the two-column table are groups, the name in th
 const DESCRIBED = `
 | Как в тексте (голос/опечатка) | Канон |
 |---|---|
-| ora, Ора, Oracle | сервер ora (Oracle ARM, США): 🟥 РОЛЬ — стенд проверок shopx (решение 24.10); также acme.fun, foobar.com, sop.morento.ai |
+| kiwi, Киви, Kiwix | сервер kiwi (Kiwix ARM, США): 🟥 РОЛЬ — стенд проверок shopx (решение 24.10); также acme.fun, foobar.com, sop.solento.test |
 | дипсик зарнес | DeepSeek V4.1 max; DeepSeek Harness |
 | iom, юнгм | IOM (анкета поставщика), UNGM (реестр ООН) |
 `;
@@ -190,72 +190,69 @@ const DESCRIBED = `
 test("H-thesaurus-described: a description in a table's name cell gives no spelling; the left cell keeps all", () => {
 	const t = parseThesaurus(DESCRIBED);
 	assert.deepEqual(t.groups, [
-		["ora", "ора", "oracle"],
+		["kiwi", "киви", "kiwix"],
 		["deepseek v4 1 max", "дипсик зарнес"],
 		["iom", "юнгм"],
 	]);
-	for (const s of ["также acme fun", "foobar com", "sop morento ai", "deepseek harness", "ungm"])
+	for (const s of ["также acme fun", "foobar com", "sop solento test", "deepseek harness", "ungm"])
 		assert.ok(!t.groups.flat().includes(s), `${s}: a piece of the description is no spelling`);
-	const { ix } = indexed([userRecord(60, "сервер Oracle опять упал ночью"), userRecord(61, "foobar бот модерации")]);
+	const { ix } = indexed([userRecord(60, "сервер Kiwix опять упал ночью"), userRecord(61, "foobar бот модерации")]);
 	const r = search(ix, { query: "foobar.com упал" }, DEFAULT_SETTINGS, t);
 	assert.ok(
 		!r.hits.some((h) => h.match === "~"),
-		`no ~ about ora: ${r.hits.map((h) => h.entryId + h.match).join(" ")}`,
+		`no ~ about kiwi: ${r.hits.map((h) => h.entryId + h.match).join(" ")}`,
 	);
-	const ora = search(ix, { query: "Ора упал" }, DEFAULT_SETTINGS, t);
-	assert.deepEqual([ora.hits[0]?.entryId, ora.hits[0]?.match], [60, "~"], "the left cell's spellings still count");
+	const kiwi = search(ix, { query: "Киви упал" }, DEFAULT_SETTINGS, t);
+	assert.deepEqual([kiwi.hits[0]?.entryId, kiwi.hits[0]?.match], [60, "~"], "the left cell's spellings still count");
 });
 
 test("H-thesaurus-search: a name in another spelling is found as ~; off without the file or by settings", () => {
 	const { fx, ix } = indexed([
-		userRecord(50, "перенос базы L'Orangerie закончили"),
-		userRecord(51, "перенос базы склада Boreas отложили"),
+		userRecord(50, "перенос базы L'Aurora закончили"),
+		userRecord(51, "перенос базы склада Kedros отложили"),
 	]);
 	const thesaurus = parseThesaurus(THESAURUS);
-	const found = search(ix, { query: "перенос Лоранжери" }, DEFAULT_SETTINGS, thesaurus);
+	const found = search(ix, { query: "перенос Лаурора" }, DEFAULT_SETTINGS, thesaurus);
 	const first = (r: { hits: readonly { entryId: number; match: string }[] }) => [r.hits[0]?.entryId, r.hits[0]?.match];
 	assert.deepEqual(first(found), [50, "~"]);
 	assert.equal(found.status, "weak");
-	assert.deepEqual(first(search(ix, { query: "перенос базы борей" }, DEFAULT_SETTINGS, thesaurus)), [51, "~"]);
-	const exact = search(ix, { query: "перенос L'Orangerie" }, DEFAULT_SETTINGS, thesaurus);
+	assert.deepEqual(first(search(ix, { query: "перенос базы кедр" }, DEFAULT_SETTINGS, thesaurus)), [51, "~"]);
+	const exact = search(ix, { query: "перенос L'Aurora" }, DEFAULT_SETTINGS, thesaurus);
 	assert.deepEqual(first(exact), [50, "="], "the exact spelling stays =");
 	const strict = { ...DEFAULT_SETTINGS, partial: false };
-	assert.equal(search(ix, { query: "перенос Лоранжери" }, strict).status, "none", "no thesaurus loaded");
+	assert.equal(search(ix, { query: "перенос Лаурора" }, strict).status, "none", "no thesaurus loaded");
 	assert.equal(
-		search(ix, { query: "перенос Лоранжери" }, { ...strict, thesaurus: false }, thesaurus).status,
+		search(ix, { query: "перенос Лаурора" }, { ...strict, thesaurus: false }, thesaurus).status,
 		"none",
 		"--settings thesaurus:false",
 	);
 	assert.equal(loadThesaurus(join(fx.dir, "nope.md")), undefined, "a missing file turns the level off");
-	const expr = variantExpression("", variantSlots("Лоранжери", strict, () => [], thesaurus).slots);
-	assert.equal(
-		expr,
-		'("лоранжери" OR "l orangerie" OR "l 39 orangerie" OR "лранжери" OR "lorangerie" OR "оранжери магазин")',
-	);
+	const expr = variantExpression("", variantSlots("Лаурора", strict, () => [], thesaurus).slots);
+	assert.equal(expr, '("лаурора" OR "l aurora" OR "l 39 aurora" OR "лурора" OR "laurora" OR "аурора магазин")');
 });
 
 test("H-apostrophe: a name with ' is found where the corpus keeps it as &#39;; &#39; in the query is an apostrophe", () => {
 	const { ix } = indexed([
-		userRecord(50, "Отправляй в группу L&#39;Orangerie"),
-		userRecord(51, "перенос базы L'Orangerie закончили"),
+		userRecord(50, "Отправляй в группу L&#39;Aurora"),
+		userRecord(51, "перенос базы L'Aurora закончили"),
 		userRecord(52, "в 39 строках отчёта буква l"),
 	]);
 	const thesaurus = parseThesaurus(THESAURUS);
-	const found = search(ix, { query: "отправляй Лоранжери" }, DEFAULT_SETTINGS, thesaurus);
+	const found = search(ix, { query: "отправляй Лаурора" }, DEFAULT_SETTINGS, thesaurus);
 	assert.deepEqual(
 		[found.hits[0]?.entryId, found.hits[0]?.match],
 		[50, "~"],
-		"the spelling `l 39 orangerie` finds the text `L&#39;Orangerie`",
+		"the spelling `l 39 aurora` finds the text `L&#39;Aurora`",
 	);
-	const typed = search(ix, { query: "L&#39;Orangerie закончили" }, DEFAULT_SETTINGS, thesaurus);
+	const typed = search(ix, { query: "L&#39;Aurora закончили" }, DEFAULT_SETTINGS, thesaurus);
 	assert.deepEqual(
 		[typed.hits[0]?.entryId, typed.hits[0]?.match],
 		[51, "="],
-		"`L&#39;Orangerie` typed in the query is `L'Orangerie`, not the words `l AND 39`",
+		"`L&#39;Aurora` typed in the query is `L'Aurora`, not the words `l AND 39`",
 	);
 	assert.ok(!typed.hits.some((h) => h.entryId === 52));
 	assert.deepEqual(
-		search(ix, { query: "L&#39;Orangerie" }, DEFAULT_SETTINGS, thesaurus)
+		search(ix, { query: "L&#39;Aurora" }, DEFAULT_SETTINGS, thesaurus)
 			.hits.map((h) => h.entryId)
 			.toSorted(),
 		[50, 51],
@@ -266,13 +263,13 @@ test("H-apostrophe: a name with ' is found where the corpus keeps it as &#39;; &
 test("H-partial-slots: ≈ counts a name by any spelling, a word only as itself; the IDF threshold stays", () => {
 	// the other words of the question are common (in 30 rows): only a row with the name has the IDF weight
 	const { ix } = indexed([
-		userRecord(50, "По картам L'Orangerie пока без правок"),
+		userRecord(50, "По картам L'Aurora пока без правок"),
 		userRecord(51, "дела у склада"),
-		userRecord(52, "L'Orangerie закрыла смену"),
+		userRecord(52, "L'Aurora закрыла смену"),
 		...Array.from({ length: 30 }, (_, i) => userRecord(60 + i, `пока без правок по картам, отчёт ${i}`)),
 	]);
 	const thesaurus = parseThesaurus(THESAURUS);
-	const q = "как по картам Лоранжери пока без правок";
+	const q = "как по картам Лаурора пока без правок";
 	const r = search(ix, { query: q }, DEFAULT_SETTINGS, thesaurus);
 	assert.equal(r.status, "weak", "«как» is not in the row: no ~, only ≈");
 	assert.deepEqual(
@@ -284,12 +281,12 @@ test("H-partial-slots: ≈ counts a name by any spelling, a word only as itself;
 	const off = search(ix, { query: q }, { ...DEFAULT_SETTINGS, thesaurus: false }, thesaurus);
 	assert.equal(off.status, "none", "without the thesaurus the row is under minIdf, as before");
 	assert.equal(
-		search(ix, { query: "Лоранжери открывает ресторан суши" }, DEFAULT_SETTINGS, thesaurus).status,
+		search(ix, { query: "Лаурора открывает ресторан суши" }, DEFAULT_SETTINGS, thesaurus).status,
 		"none",
 		"a name alone does not answer a question whose other words appear nowhere",
 	);
 	assert.deepEqual(
-		search(ix, { query: "Лоранжери пока без" }, DEFAULT_SETTINGS, thesaurus).hits.map((h) => [
+		search(ix, { query: "Лаурора пока без" }, DEFAULT_SETTINGS, thesaurus).hits.map((h) => [
 			h.entryId,
 			h.match,
 			h.words?.k,
@@ -335,7 +332,7 @@ test("H-partial-short-i: a word with «й» weighs by its own df in the ≈ thre
 });
 
 test("H-thesaurus-plugin: the plugin reads <workdir>/memory/thesaurus.md when it opens; the env moves it", async () => {
-	const fx = withEntries([userRecord(50, "перенос базы L'Orangerie закончили")]);
+	const fx = withEntries([userRecord(50, "перенос базы L'Aurora закончили")]);
 	open.push({ fx });
 	mkdirSync(join(fx.dir, "memory"));
 	writeFileSync(join(fx.dir, "memory", "thesaurus.md"), THESAURUS);
@@ -355,13 +352,13 @@ test("H-thesaurus-plugin: the plugin reads <workdir>/memory/thesaurus.md when it
 		onClose: (fn) => closers.push(fn),
 	});
 	const [searchTool] = extension.tools as ToolRegistration[];
-	const result = await searchTool?.execute({ query: "перенос Лоранжери" } as never, {} as ToolExecutionApi, BG);
+	const result = await searchTool?.execute({ query: "перенос Лаурора" } as never, {} as ToolExecutionApi, BG);
 	const text = ((result?.output ?? []) as { text: string }[])[0]?.text ?? "";
-	assert.match(text, /^#50 · .* · ~ · перенос базы L'Orangerie/m);
+	assert.match(text, /^#50 · .* · ~ · перенос базы L'Aurora/m);
 });
 
 test("H-thesaurus-reread: the plugin reads the thesaurus again when its mtime changes, not on every call", async () => {
-	const fx = withEntries([userRecord(50, "перенос базы L'Orangerie закончили")]);
+	const fx = withEntries([userRecord(50, "перенос базы L'Aurora закончили")]);
 	open.push({ fx });
 	mkdirSync(join(fx.dir, "memory"));
 	const file = join(fx.dir, "memory", "thesaurus.md");
@@ -377,7 +374,7 @@ test("H-thesaurus-reread: the plugin reads the thesaurus again when its mtime ch
 	});
 	const [searchTool] = extension.tools as ToolRegistration[];
 	const ask = async () => {
-		const result = await searchTool?.execute({ query: "перенос Лоранжери" } as never, {} as ToolExecutionApi, BG);
+		const result = await searchTool?.execute({ query: "перенос Лаурора" } as never, {} as ToolExecutionApi, BG);
 		return ((result?.output ?? []) as { text: string }[])[0]?.text ?? "";
 	};
 	assert.doesNotMatch(await ask(), /^#50 · .* · ~ /m, "no names in the thesaurus yet");
@@ -392,18 +389,18 @@ test("H-thesaurus-reread: the plugin reads the thesaurus again when its mtime ch
 });
 
 test("H-thesaurus-cli: --thesaurus for search, a missing file is an error there", () => {
-	const fx = withEntries([userRecord(50, "перенос базы L'Orangerie закончили")]);
+	const fx = withEntries([userRecord(50, "перенос базы L'Aurora закончили")]);
 	open.push({ fx });
 	const file = join(fx.dir, "thesaurus.md");
 	writeFileSync(file, THESAURUS);
 	main(["build-index", fx.source, fx.index]);
-	assert.match(main(["search", fx.index, fx.source, "перенос Лоранжери", "--thesaurus", file]), /^#50 .* ~ /m);
+	assert.match(main(["search", fx.index, fx.source, "перенос Лаурора", "--thesaurus", file]), /^#50 .* ~ /m);
 	assert.doesNotMatch(
 		main([
 			"search",
 			fx.index,
 			fx.source,
-			"перенос Лоранжери",
+			"перенос Лаурора",
 			"--thesaurus",
 			file,
 			"--settings",

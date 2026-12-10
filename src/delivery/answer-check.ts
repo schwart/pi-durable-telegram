@@ -36,15 +36,76 @@ export function inputText(content: unknown): string {
 }
 
 type TurnInputs = { readonly inputs: string[]; readonly rewritten: boolean };
-type ScannedEntry = { readonly kind: string; readonly model?: readonly { role?: string; content?: unknown }[] };
+type ScannedEntry = {
+	readonly id?: number;
+	readonly kind: string;
+	readonly model?: readonly { role?: string; content?: unknown }[];
+};
+
+function isBoundaryAnswer(entry: ScannedEntry, skipEntryId?: number): boolean {
+	if (entry.kind !== AssistantEntry.kind || finalReplyText(entry.model?.[0] as never) === undefined) return false;
+	return skipEntryId === undefined || Number(entry.id) !== skipEntryId;
+}
+
+function quietMeta(check: SendState["answerCheck"]): { allowQuiet?: true; originalEntryId?: number } {
+	return check?.allowQuiet === true ? { allowQuiet: true, originalEntryId: check.originalEntryId } : {};
+}
+
+const QUIET_MARK = "\u{1F507}";
+
+function isQuietAnswerText(text: string | undefined): boolean {
+	return typeof text === "string" && text.trimStart().startsWith(QUIET_MARK);
+}
+
+/**
+ * Latest final assistant answer committed strictly between `original` and `rewrittenId`, when another turn
+ * finished before this follow-up rewrite answered. When `requireNonQuiet` is true (an owner-turn rewrite),
+ * silent 🔇 machine turns in between are ignored so the owner's rewrite still delivers.
+ */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ported as it runs on the live install; kept flat to stay comparable
+async function interveningFinalAnswer(
+	job: CheckJob,
+	original: number,
+	rewrittenId: number,
+	requireNonQuiet: boolean,
+): Promise<{ id: number; text: string } | undefined> {
+	try {
+		let cursor: unknown;
+		for (let page = 0; page < SCAN_PAGES; page++) {
+			const got = await job.runtime.entries(
+				{ maxEntryId: (rewrittenId - 1) as never, order: "descending" },
+				SCAN_PAGE,
+				cursor as never,
+				job.context,
+			);
+			for (const entry of got.items as unknown as readonly ScannedEntry[]) {
+				const entryId = Number(entry.id);
+				if (entryId <= original) return undefined;
+				if (!isBoundaryAnswer(entry, original)) continue;
+				const text = finalReplyText(entry.model?.[0] as never) ?? "";
+				if (!requireNonQuiet || !isQuietAnswerText(text)) return { id: entryId, text };
+			}
+			if (got.next === undefined) return undefined;
+			cursor = got.next;
+		}
+		job.deps.log.warn("answer_check_history_incomplete", { entry: rewrittenId, original });
+	} catch (error) {
+		if (job.runtime.signal.aborted) throw error;
+		job.deps.log.warn("answer_check_history_failed", { entry: rewrittenId, original, error: errorSummary(error) });
+	}
+	return undefined;
+}
 
 /** Adds a page's user inputs (newest first) until the previous final answer, which ends the turn. */
-function readPage(items: readonly ScannedEntry[], inputs: string[]): { done: boolean; rewritten: boolean } {
+function readPage(
+	items: readonly ScannedEntry[],
+	inputs: string[],
+	skipEntryId?: number,
+): { done: boolean; rewritten: boolean } {
 	let rewritten = false;
 	for (const entry of items) {
+		if (isBoundaryAnswer(entry, skipEntryId)) return { done: true, rewritten };
 		const message = entry.model?.[0];
-		if (entry.kind === AssistantEntry.kind && finalReplyText(message as never) !== undefined)
-			return { done: true, rewritten };
 		if (entry.kind === ANSWER_CHECK_ENTRY) rewritten = true;
 		else if (entry.kind === UserEntry.kind && message?.role === "user") inputs.push(inputText(message.content));
 	}
@@ -55,7 +116,7 @@ function readPage(items: readonly ScannedEntry[], inputs: string[]): { done: boo
  * The user inputs since the previous final answer, newest first, and whether a rewrite request is among them (another
  * delivery task already asked). Undefined when the history could not be read to its boundary: hooks are then skipped.
  */
-async function turnInputs(job: CheckJob, answerId: number): Promise<TurnInputs | undefined> {
+async function turnInputs(job: CheckJob, answerId: number, skipEntryId?: number): Promise<TurnInputs | undefined> {
 	const inputs: string[] = [];
 	let rewritten = false;
 	try {
@@ -67,7 +128,7 @@ async function turnInputs(job: CheckJob, answerId: number): Promise<TurnInputs |
 				cursor as never,
 				job.context,
 			);
-			const page = readPage(got.items as unknown as readonly ScannedEntry[], inputs);
+			const page = readPage(got.items as unknown as readonly ScannedEntry[], inputs, skipEntryId);
 			if (page.rewritten) rewritten = true;
 			if (page.done || got.next === undefined) return { inputs, rewritten };
 			cursor = got.next;
@@ -93,13 +154,21 @@ function turnOf(job: CheckJob, text: string, inputs: readonly string[]): AnswerT
 
 /** True when a `keepQuiet` hook keeps this answer unsent. Only before anything was sent and without a preview. */
 export async function quietAnswer(job: CheckJob, state: SendState, text: string): Promise<boolean> {
+	if (state.answerCheck?.staleRewrite === true && state.sent === 0) return true;
 	const hooks = job.deps.hooks;
 	if (hooks === undefined || !hooks.asksQuiet || state.outcome.kind !== "answer") return false;
-	// A rewritten answer always goes out; a checked one may still be quiet (the check passed or did not apply).
-	if (state.answerCheck?.retried === true || state.preview !== undefined || state.sent > 0) return false;
-	const turn = await turnInputs(job, state.outcome.entryId);
-	// An answer to a rewrite request (this task's or another's) always goes out.
-	return turn !== undefined && !turn.rewritten && hooks.keepQuiet(turnOf(job, text, turn.inputs));
+	const allowQuiet = state.answerCheck?.allowQuiet === true;
+	// A normal rewritten answer always goes out; an allowQuiet rewrite (machine turn rewritten to 🔇)
+	// may still stay quiet when every turn input (before or during rewrite) remains quiet.
+	if ((state.answerCheck?.retried === true && !allowQuiet) || state.preview !== undefined || state.sent > 0)
+		return false;
+	const turn = await turnInputs(
+		job,
+		state.outcome.entryId,
+		allowQuiet ? state.answerCheck?.originalEntryId : undefined,
+	);
+	// An answer to a normal rewrite request (this task's or another's) always goes out.
+	return turn !== undefined && (!turn.rewritten || allowQuiet) && hooks.keepQuiet(turnOf(job, text, turn.inputs));
 }
 
 /**
@@ -123,8 +192,8 @@ export async function checkAnswer(
 	if (hooks === undefined || !hooks.checksAnswers || state.answerCheck?.checked === true) return state;
 	const verdict = await askHooks(job, state, answerText);
 	if (verdict.kind === "unknown") return state;
-	if (verdict.kind === "pass") return { ...state, answerCheck: { checked: true } };
-	const pending: SendState = { ...state, answerCheck: { request: verdict.request } };
+	if (verdict.kind === "pass") return { ...state, answerCheck: { checked: true, ...quietMeta(state.answerCheck) } };
+	const pending: SendState = { ...state, answerCheck: pendingCheck(verdict) };
 	await save(pending);
 	job.deps.log.info("answer_check_rewrite", { entry: verdict.entryId, ...rulesField(verdict.rules) });
 	return checkAnswer(job, pending, answerText, save);
@@ -133,7 +202,13 @@ export async function checkAnswer(
 type Verdict =
 	| { kind: "unknown" }
 	| { kind: "pass" }
-	| { kind: "rewrite"; request: string; entryId: number; rules: readonly string[] | undefined };
+	| {
+			kind: "rewrite";
+			request: string;
+			entryId: number;
+			rules: readonly string[] | undefined;
+			allowQuiet?: boolean;
+	  };
 
 /** Rewrite, pass (also a second failure, which goes out as it is), or unknown when the turn could not be read. */
 async function askHooks(
@@ -144,17 +219,28 @@ async function askHooks(
 	const hooks = job.deps.hooks;
 	if (hooks === undefined || state.outcome.kind !== "answer") return { kind: "unknown" };
 	const entryId = state.outcome.entryId;
-	const turn = await turnInputs(job, entryId);
+	const quietRewrite = state.answerCheck?.allowQuiet === true;
+	const turn = await turnInputs(job, entryId, quietRewrite ? state.answerCheck?.originalEntryId : undefined);
 	if (turn === undefined) return { kind: "unknown" };
 	const rewriteTurn = state.answerCheck?.retried === true || turn.rewritten;
 	const text = await answerText(entryId);
-	const found = hooks.checkAnswer({ ...turnOf(job, text, turn.inputs), rewrite: rewriteTurn });
+	const found = hooks.checkAnswer({
+		...turnOf(job, text, turn.inputs),
+		rewrite: rewriteTurn,
+		...(quietRewrite ? { quietRewrite: true } : {}),
+	});
 	if (found === undefined) return { kind: "pass" };
 	if (rewriteTurn) {
 		job.deps.log.warn("answer_check_second_failure", { entry: entryId, ...rulesField(found.rules) });
 		return { kind: "pass" };
 	}
-	return { kind: "rewrite", request: found.request, entryId, rules: found.rules };
+	return { kind: "rewrite", request: found.request, entryId, rules: found.rules, allowQuiet: found.allowQuiet };
+}
+
+function pendingCheck(verdict: Extract<Verdict, { kind: "rewrite" }>): NonNullable<SendState["answerCheck"]> {
+	return verdict.allowQuiet === true
+		? { request: verdict.request, allowQuiet: true, originalEntryId: verdict.entryId }
+		: { request: verdict.request };
 }
 
 function rulesField(rules: readonly string[] | undefined): { rules?: readonly string[] } {
@@ -190,12 +276,26 @@ async function rewrite(job: CheckJob, state: SendState, save: (state: SendState)
 		await save(fallback);
 		return fallback;
 	}
+	const entryId = settled.answer as number;
+	const allowQuiet = state.answerCheck?.allowQuiet === true;
+	const intervening = await interveningFinalAnswer(job, original, entryId, !allowQuiet);
+	if (intervening !== undefined) {
+		job.deps.log.warn("answer_check_rewrite_stale", { entry: original, answer: entryId, intervening: intervening.id });
+	}
 	let next: SendState | undefined;
+	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: ported as it runs on the live install; kept flat to stay comparable
 	await job.runtime.commit(async (tx): Promise<Next> => {
 		const delivered = await tx.doc(Delivered, id);
 		const claimed = delivered.answers[String(original)];
 		if (claimed?.taskId === job.task.id) claimed.state = "sent"; // resolved without sending, as a quiet answer
-		const entryId = settled.answer as number;
+		if (intervening !== undefined) {
+			next = {
+				...state,
+				outcome: { kind: "answer", entryId },
+				answerCheck: { checked: true, retried: true, staleRewrite: true, ...quietMeta(state.answerCheck) },
+			};
+			return { status: "running", checkpoint: next };
+		}
 		const key = String(entryId);
 		const claim = delivered.answers[key];
 		const kind = claim !== undefined && claim.taskId !== job.task.id ? "shared" : "answer";
@@ -204,7 +304,7 @@ async function rewrite(job: CheckJob, state: SendState, save: (state: SendState)
 			delivered.order.push(entryId);
 			while (delivered.order.length > DELIVERED_RING_SIZE) delete delivered.answers[String(delivered.order.shift())];
 		}
-		next = { ...state, outcome: { kind, entryId }, answerCheck: { retried: true } };
+		next = { ...state, outcome: { kind, entryId }, answerCheck: { retried: true, ...quietMeta(state.answerCheck) } };
 		return { status: "running", checkpoint: next };
 	}, job.context);
 	return next;

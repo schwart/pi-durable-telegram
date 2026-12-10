@@ -102,6 +102,8 @@ The core stays small: it carries your messages, files, buttons and answers. Extr
 the same package and stay off until you switch them on with one line in the settings, for example
 `PI_PLUGINS=search,skills,helpers,reminders`. A plugin can also be your own, from a folder or from npm.
 
+With `skills` and `helpers` enabled, successful writes and new tool results count as progress between compactions. The guard stops repeated work and separately limits compaction density. Give long-running helpers a `SCRATCH.md` path (or the factory brief's `REPORT.md` path) and have them keep a `Следующий шаг:` or `Next step:` line in the draft. After a compaction the helper prompt shows the task, draft path and that line.
+
 | Plugin | What it gives the agent | Status |
 |---|---|---|
 | Web search | looks things up on the internet with your Tavily, Exa, Brave or Parallel key | available |
@@ -112,6 +114,95 @@ the same package and stay off until you switch them on with one line in the sett
 | Approval | asks before a risky step with two buttons and waits for your tap | available |
 
 How to switch each one on and how to write your own: [docs/plugins.md](docs/plugins.md).
+
+</details>
+
+<details>
+<summary><b>Lanes (staff lane &amp; pi-intake)</b></summary>
+
+Set `PI_LANES=1` to enable the local `pi-intake` Unix socket and the quiet staff lane (`sh`). `/stop sh` stops the active staff-lane run and cancels all live staff-lane helpers (withdrawing their queued reports while keeping independent queued inputs).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PI_LANES` | unset | Set to `1` to enable `pi-intake` and the quiet staff lane |
+| `PI_LANES_SH_WORKDIR` | required when `PI_LANES=1` | Dedicated working directory for the staff lane (must exist and differ from `PI_WORKDIR`) |
+| `PI_LANES_SOCKET` | `<PI_DATA_DIR>/pi-intake.sock` | Local Unix socket path for `pi-intake` |
+| `PI_LANES_ALLOW` | `<PI_DATA_DIR>/lanes.json` | JSON file with `allow` class patterns, `sources` (each producer and the classes it may claim), optional `producers` token-file map, optional `factory_routes` and optional `bots.sh` binding |
+| `PI_LANES_PRODUCERS` | unset | Optional separate JSON file for producer credentials (`mode 0600`, owned by process user) |
+| `PI_LANES_PI_CHAT` | first `TELEGRAM_ALLOWED_USER_IDS` | Target Telegram chat id for the `pi` lane |
+| `PI_LANES_STUCK_MIN` | `30` | Minutes before a running staff-lane task triggers the stuck-lane notice (`stuckNotice`) to `pi` |
+| `PI_LANES_STOP_TIMEOUT_MS` | `30000` | Milliseconds (1..`600000`, max 10 min) `/stop sh` waits while aborting the staff-lane run and cancelling its helpers before sending an intermediate «Staff is stopping…» notice (`stopStill*` texts) and continuing to wait for final confirmation; invalid or out-of-range values log a `warn` and fall back to `30000` |
+| `PI_LANES_MAX_LINE_BYTES` | `2097152` | Maximum UTF-8 byte length of one newline-delimited socket request |
+| `PI_LANES_SOCKET_TIMEOUT_MS` | `10000` | Milliseconds to wait for a complete newline-delimited socket request |
+| `PI_LANES_INTENT_RETENTION_DAYS` | `7` | Retention age in days before provably completed `lanes.action-intent` records are pruned at startup |
+| `PI_MORNING_RELEASE_BIN` | unset | Program that receives a `book` `factory.summary_morning` input on stdin (`<bin> in`) before it is routed; unset turns this off |
+| `PI_TEXTS` | unset | JSON file that replaces the lane and notice texts (the staff lane's name, `/stop sh` replies, tool descriptions); see [Configuration](docs/configuration.md#texts) |
+
+**Sources.** The engine registers only its own sources. List every producer in `lanes.json` with the classes
+it may claim; an input whose source or class is not listed goes to pi:
+
+```json
+{
+  "allow": ["infra.*"],
+  "sources": {
+    "host-watch": ["infra.host_down", "infra.host_back"],
+    "client-watch": ["client"]
+  }
+}
+```
+
+A source that claims a protected class (`owner`, `owner.waiting`, `client`, `money`, `form`, `escalation`) may claim
+only protected classes; a mixed entry makes the file invalid and the last valid one stays in force.
+
+**Legacy ledger records (0.3.0 / 0.3.1):** records admitted by 0.3.0/0.3.1 did not store `bodySha256` or stream passport fields. On retry, 0.3.4 compares against the saved transcript/inbox body when present (raising `conflict` on mismatch and backfilling `bodySha256` plus `stream`/`from`/`pos` on match); if no saved body is available, the body of legacy 0.3.0/0.3.1 records is not verified and `known` is returned. Deployments upgrading directly from `0.2.0` have no 0.3.0/0.3.1 ledger records.
+
+`pi-intake --expect-lane <pi|sh> --source <source> --class <class> --id <id>` requires the given lane.
+A route mismatch returns 65 before any new admission. A retry reads the recorded lane even after a routing change.
+
+### The staff lane's Telegram bot
+
+Add `bots` to the existing `lanes.json`, keeping its `allow` and `producers` entries.
+
+```json
+{
+  "bots": {
+    "sh": { "tokenFile": "~/.config/pi-staff/bot-token", "enabled": false, "activity": false }
+  }
+}
+```
+
+`PI_LANES=1` and `bots.sh.enabled: true` enable polling at restart. A relative token path is relative to
+`lanes.json`. Use a regular, nonempty file owned by the service user with mode `0600`. Use a different bot
+from the primary Telegram bot. Private messages and callback data from `TELEGRAM_ALLOWED_USER_IDS` reach
+the existing staff-lane conversation. Slash messages in this bot go to the staff lane as text. Replies use this bot and the
+configured `TELEGRAM_RICH` mode. Only owner turns create Telegram replies. The offset, deduplication record,
+owner input and reply task share the existing `durable.sqlite`.
+
+With `bots.sh.activity: true`, the machine lane can call `bot_note(text)` once after doing work on a machine
+input. It can still escalate decisions to pi. The note goes to the allowed `PI_LANES_PI_CHAT`, or the first
+`TELEGRAM_ALLOWED_USER_IDS` entry if unset, after the turn settles. Nearby notes are combined. Activity works with
+`enabled: false` while another service polls the same bot. Both flags default to false. A definitive Telegram
+rate limit is retried at most twice. An ambiguous delivery is recorded and logged for inspection.
+
+**Switching from a separate staff-bot service.** Install 0.3.7 or later with the new entry disabled and verify the
+primary daemon starts. Keep the old service and its data available for rollback. For the live check, follow this
+order as the service user.
+
+1. Stop the old service that polls the staff bot.
+2. Set `bots.sh.enabled` to `true` in `lanes.json`.
+3. `systemctl --user restart pi-durable-telegram.service`
+4. Check the journal for `lane_bot_polling`. Send a private test message to the staff bot, check for
+   `lane_bot_message_admitted`, verify the reply and
+   its button in that chat, and verify a message to pi still appears in pi. Retire the old service only after
+   these checks pass.
+
+If two pollers use the same bot, the journal reports `lane_bot_polling_conflict` (409). The lane poller backs
+off and retries while the primary daemon keeps running. Stop the competing poller before repeating the live check.
+
+**Rollback.** Set `bots.sh.enabled` to `false` and restart `pi-durable-telegram.service`. Once the lane poller is
+off, start the old staff-bot service again and check its reply. This rollback keeps the new version installed.
+Unfinished lane replies stay in the new daemon's SQLite and can resume with the same bot when re-enabled.
+Drain them before a binary downgrade to a version without the `tg.lane-deliver` task definition.
 
 </details>
 

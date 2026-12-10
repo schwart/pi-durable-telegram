@@ -64,7 +64,12 @@ async function fire(tx: Tx, runtime: Runtime, allowed: ReadonlySet<number>, id: 
 	}
 	const deliver = runtime.registry.task(DELIVER_TASK) as unknown as DeliverTask;
 	const content = wakeNote(id, entry, due, runtime.now());
-	await admitIn(tx, runtime.conversationId, deliver, { chatId, requestId: `remind:${id}:${due}`, content });
+	await admitIn(tx, runtime.conversationId, deliver, {
+		chatId,
+		whenBusy: "followUp",
+		requestId: `remind:${id}:${due}`,
+		content,
+	});
 	const next = nextOccurrence(entry, due, runtime.now());
 	if (next === undefined) {
 		delete doc.items[id];

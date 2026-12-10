@@ -1,6 +1,6 @@
 {
   "name": "pi-durable-telegram",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "description": "Always-on durable pi agent on your server that you talk to in Telegram: a pi-durable Telegram gateway that survives crashes and restarts",
   "license": "MIT",
   "author": "smixs",
@@ -27,7 +27,8 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-durable-telegram": "dist/cli/main.js"
+    "pi-durable-telegram": "dist/cli/main.js",
+    "pi-intake": "dist/cli/pi-intake-bin.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -46,7 +47,8 @@
     "deploy",
     "skills",
     "docs",
-    "scripts/patch-pi-durable.mjs"
+    "scripts/patch-pi-durable.mjs",
+    "scripts/pi-durable-compaction.json"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",

@@ -60,8 +60,8 @@ function indexed(records: readonly { id: number }[]) {
 
 // Anonymised from the 09.11 corpus: each prefix that reached pi as a plain `pi.user` and was taken for the human.
 const MACHINE_CASES: readonly string[] = [
-	"🟥 ФАКТЫ-ГЕЙТ: этот ответ НЕ ушёл Сергею. Нарушения проверки:\nсверка: этих чисел нет в выводе команд",
-	"ФАКТЫ-ГЕЙТ: этот ответ НЕ ушёл Сергею.",
+	"🟥 ФАКТЫ-ГЕЙТ: этот ответ НЕ ушёл владельцу. Нарушения проверки:\nсверка: этих чисел нет в выводе команд",
+	"ФАКТЫ-ГЕЙТ: этот ответ НЕ ушёл владельцу.",
 	"BOARD-BUS: не удалось обработать событие; нужен разбор локального журнала.",
 	"BOARD-BUS: ProtocolGap: hc snapshot t59: пропущены ходы 20 → 22; прочитать историю и восстановить доску.",
 	"/Users/someone/.agents/boards/pi.ndjson ADBENCH BLOCKED REMOVED_BEFORE_READ. Прочитай отчёт, запиши решение на доску (board next/claim/unblock), поставь следующий шаг",
@@ -199,7 +199,7 @@ test("H-rich-pasted-search: talk and all see the pasted text, labelled; author h
 	assert.deepEqual([human.status, human.pastedDropped, human.unknownDropped], ["none", 1, 0]);
 	assert.match(
 		render(ix, { query, author: "human" }, human),
-		/\nотброшено вставок \(прислал Алекс, чьи слова — не определено\): 1 — author any покажет\n/,
+		/\nотброшено вставок \(прислал Макс, чьи слова — не определено\): 1 — author any покажет\n/,
 	);
 	for (const args of [{}, { author: "pi" as const }]) {
 		const other = search(ix, { query, ...args });
@@ -339,7 +339,7 @@ test("H-rich-reply: a rich message's reply tail is cut before its JSON is read; 
 test("H-quote: the quoted message of pi is cut from the human's words", () => {
 	const button = `Да, первый\n\n(button under your message: «${QUOTED_PI}»)`;
 	const reply = `это не тот стенд\n\n(reply to your message: «🟡 ${QUOTED_PI}»)`;
-	const from = `ок, понял\n\n(reply to message from alex doe: «[CTO-сторож] нужна реакция: ${QUOTED_PI}»)`;
+	const from = `ок, понял\n\n(reply to message from max roe: «[CTO-сторож] нужна реакция: ${QUOTED_PI}»)`;
 	assert.equal(withoutQuote(button), "Да, первый");
 	assert.equal(withoutQuote(reply), "это не тот стенд");
 	assert.equal(withoutQuote(from), "ок, понял");
@@ -352,14 +352,14 @@ test("H-quote: the quoted message of pi is cut from the human's words", () => {
 		assert.doesNotMatch(docs[0]?.text ?? "", /egis/i);
 	}
 	assert.deepEqual(project(row(userRecord(52, `(button under your message: «${QUOTED_PI}»)`)), context), []);
-	assert.deepEqual(project(row(userRecord(55, `(reply to message from alex doe: «${QUOTED_PI}»)`)), context), []);
+	assert.deepEqual(project(row(userRecord(55, `(reply to message from max roe: «${QUOTED_PI}»)`)), context), []);
 });
 
 test("H-quote-search: a phrase of pi's quote is not found under author human; pi's own entry still is", () => {
 	const ix = indexed([
 		piRecord(40, QUOTED_PI),
 		userRecord(41, `Да, первый\n\n(button under your message: «${QUOTED_PI}»)`),
-		userRecord(45, `ок, понял\n\n(reply to message from alex doe: «[CTO-сторож] нужна реакция: ${QUOTED_PI}»)`),
+		userRecord(45, `ок, понял\n\n(reply to message from max roe: «[CTO-сторож] нужна реакция: ${QUOTED_PI}»)`),
 	]);
 	const human = search(ix, { query: "как работаем с egis варианты", author: "human" });
 	assert.equal(human.hits.length, 0, render(ix, { query: "egis" }, human));
@@ -374,7 +374,7 @@ test("H-quote-search: a phrase of pi's quote is not found under author human; pi
 		any.hits.map((h) => [h.entryId, h.author]),
 		[[40, "pi"]],
 	);
-	assert.match(openEntry(ix, { id: 41 }), /Алекс\(human\)[\s\S]*button under your message/);
+	assert.match(openEntry(ix, { id: 41 }), /Макс\(human\)[\s\S]*button under your message/);
 });
 
 test("H-origin-search: forwards, rich messages and machine inputs never answer author human", () => {
@@ -480,7 +480,7 @@ test("H-redact-index-open: a secret reaches neither the index (text, FTS, exact)
 
 test("H-partial-threshold: a few of the words are no answer; most of them are a weak one", () => {
 	const ix = indexed([
-		userRecord(47, "мост через реку Чирчик достроили к весне"),
+		userRecord(47, "мост через реку Шексна достроили к весне"),
 		userRecord(48, "мост покрасили"),
 		userRecord(49, "погода хорошая, мост открыт"),
 	]);
@@ -508,10 +508,10 @@ test("H-partial-threshold: a few of the words are no answer; most of them are a 
 
 test("H-partial-two-bars: the word share and the IDF share each cut on their own", () => {
 	const common = Array.from({ length: 20 }, (_, i) => userRecord(60 + i, `проверка статуса сервера ${i}`));
-	const ix = indexed([userRecord(47, "мост через реку Чирчик достроили к весне"), ...common]);
+	const ix = indexed([userRecord(47, "мост через реку Шексна достроили к весне"), ...common]);
 	assert.deepEqual([DEFAULT_SETTINGS.minShare, DEFAULT_SETTINGS.minIdf], [0, 0.4]);
 	// one rare word of three: most of the IDF weight, too few of the words; the default has no word bar
-	const rare = "чирчик проверка статуса";
+	const rare = "шексна проверка статуса";
 	assert.equal(search(ix, { query: rare }, { ...DEFAULT_SETTINGS, minShare: 0.5 }).status, "none");
 	const byIdfOnly = search(ix, { query: rare });
 	assert.equal(byIdfOnly.status, "weak");

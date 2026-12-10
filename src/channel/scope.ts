@@ -35,6 +35,8 @@ export type ChannelRuntime = {
 	readonly onFatal: FatalHandler;
 	readonly now: () => Date;
 	readonly plugins: PluginReport;
+	/** Milliseconds `/stop sh` waits for helpers before sending an intermediate progress notice. */
+	readonly staffStopTimeoutMs: number;
 };
 
 /** One incoming message being handled. */
@@ -57,7 +59,10 @@ export type CommandScope = Pick<MessageScope, "rt" | "conversation" | "chatId" |
 };
 
 /** A direct reply to the message (or a plain message), sent at most once; failures are logged, never thrown. */
-export async function reply(scope: CommandScope, text: string): Promise<void> {
+export async function reply(
+	scope: { rt: Pick<ChannelRuntime, "port" | "log">; chatId: number; messageId?: number },
+	text: string,
+): Promise<void> {
 	try {
 		await scope.rt.port.sendMessage(
 			scope.chatId,

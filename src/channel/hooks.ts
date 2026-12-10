@@ -22,12 +22,40 @@ export type ChannelHooks = {
 	 * but never rewritten twice. `rewrite` is true for that second check. Return `{ request, rules }` to have the broken
 	 * rules' names logged with the rewrite (`answer_check_rewrite`, `answer_check_second_failure`).
 	 */
-	readonly checkAnswer?: (turn: AnswerTurn & { readonly rewrite: boolean }) => AnswerCheck | string | undefined;
+	readonly checkAnswer?: (
+		turn: AnswerTurn & { readonly rewrite: boolean; readonly quietRewrite?: boolean },
+	) => AnswerCheck | string | undefined;
 	/** Every Bot API download or speech service attempt failed: another way to transcribe the same voice message. */
 	readonly voiceFallback?: (voice: VoiceMessage) => Promise<Transcript | undefined>;
 	/** False: the live preview shows the agent's progress and tool hints, not the partial answer text. Any false wins. */
 	readonly previewText?: boolean;
+	/**
+	 * A run stopped because its blocking compaction failed (T2568): the hook may route the failure elsewhere and decide
+	 * what the chat sees. `suppress` sends nothing; `text` replaces the default notice. The first decision wins.
+	 */
+	readonly compactionFailure?: (
+		turn: CompactionFailureTurn,
+	) => Promise<CompactionFailureDecision | undefined> | CompactionFailureDecision | undefined;
 };
+
+/** A delivery whose run failed on a blocking compaction (T2568). */
+export type CompactionFailureTurn = {
+	readonly lane: "pi";
+	readonly conversationId: number;
+	readonly chatId: number;
+	readonly messageId?: number;
+	readonly requestId: string;
+	readonly input: string;
+	/** The input is the owner's own Telegram message. */
+	readonly owner: boolean;
+	readonly reason: string;
+	readonly detail: string;
+	readonly deliveryTaskId: number;
+	readonly compactionTaskId?: number;
+	readonly now: number;
+};
+
+export type CompactionFailureDecision = { readonly suppress?: boolean; readonly text?: string };
 
 export type AnswerTurn = {
 	readonly text: string;
@@ -39,7 +67,12 @@ export type AnswerTurn = {
 	readonly inputs: readonly string[];
 };
 
-export type AnswerCheck = { readonly request: string; readonly rules?: readonly string[] };
+export type AnswerCheck = {
+	readonly request: string;
+	readonly rules?: readonly string[];
+	/** True when a rewritten answer may still be kept quiet by `keepQuiet` (e.g. a machine turn rewritten to 🔇). */
+	readonly allowQuiet?: boolean;
+};
 
 export type VoiceMessage = { readonly chatId: number; readonly messageId: number; readonly date: number };
 
@@ -106,23 +139,41 @@ export class ChannelHookSet {
 		return false;
 	}
 
-	checkAnswer(turn: AnswerTurn & { readonly rewrite: boolean }): AnswerCheck | undefined {
-		const requests: string[] = [];
-		const rules: string[] = [];
+	#callCheck(
+		hooks: ChannelHooks,
+		turn: AnswerTurn & { readonly rewrite: boolean; readonly quietRewrite?: boolean },
+	): AnswerCheck | undefined {
+		if (hooks.checkAnswer === undefined) return undefined;
+		try {
+			return asCheck(hooks.checkAnswer(turn));
+		} catch (error) {
+			this.#warn("hook_failed", { hook: "checkAnswer", error: String(error) });
+			return undefined;
+		}
+	}
+
+	checkAnswer(
+		turn: AnswerTurn & { readonly rewrite: boolean; readonly quietRewrite?: boolean },
+	): AnswerCheck | undefined {
+		const found = this.#hooks.map((hooks) => this.#callCheck(hooks, turn)).filter((c) => c !== undefined);
+		if (found.length === 0) return undefined;
+		const request = found.map((c) => c.request).join("\n");
+		const rules = found.flatMap((c) => c.rules ?? []);
+		const allowQuiet = found.every((c) => c.allowQuiet === true);
+		return { request, ...(rules.length === 0 ? {} : { rules }), ...(allowQuiet ? { allowQuiet: true } : {}) };
+	}
+
+	async compactionFailure(turn: CompactionFailureTurn): Promise<CompactionFailureDecision | undefined> {
 		for (const hooks of this.#hooks) {
-			if (hooks.checkAnswer === undefined) continue;
+			if (hooks.compactionFailure === undefined) continue;
 			try {
-				const found = asCheck(hooks.checkAnswer(turn));
-				if (found === undefined) continue;
-				requests.push(found.request);
-				rules.push(...(found.rules ?? []));
+				const decision = await hooks.compactionFailure(turn);
+				if (decision !== undefined) return decision;
 			} catch (error) {
-				this.#warn("hook_failed", { hook: "checkAnswer", error: String(error) });
+				this.#warn("hook_failed", { hook: "compactionFailure", error: String(error) });
 			}
 		}
-		if (requests.length === 0) return undefined;
-		const request = requests.join("\n");
-		return rules.length === 0 ? { request } : { request, rules };
+		return undefined;
 	}
 
 	async voiceFallback(voice: VoiceMessage): Promise<Transcript | undefined> {

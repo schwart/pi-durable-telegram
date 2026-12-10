@@ -54,6 +54,11 @@ export function lastUserText(messages: readonly Message[]): string {
 	return last === undefined ? "" : textOf(last as never);
 }
 
+/** Fake lane providers select their scripted responses by the producer's body. */
+export function lastLaneUserBody(messages: readonly Message[]): string {
+	return lastUserText(messages).replace(/^\[[^\r\n]* · [^\r\n]* · [^\r\n]*\]\n/, "");
+}
+
 export function words(count: number, prefix = "word"): string {
 	return Array.from({ length: count }, (_, i) => `${prefix}${i}`).join(" ");
 }

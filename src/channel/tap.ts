@@ -4,13 +4,18 @@ import type { CallbackQuery } from "grammy/types";
 import { contextLine, markChosen } from "../format/rich.ts";
 import { telegramErrorSummary } from "../telegram/errors.ts";
 import { APPROVAL_KEY, ApprovalDecision, parseApprovalData } from "./approval.ts";
-import { Buttons, ChatInfo, rememberButtons } from "./docs.ts";
+import { Buttons, buttonMessageKey, ChatInfo, rememberButtons } from "./docs.ts";
 import { admit } from "./intake.ts";
 import type { ChannelRuntime } from "./scope.ts";
 
 const CONTEXT_CHARS = 1500;
 
-type Tap = { chatId: number; messageId: number; sent: string; data: string };
+type Tap = { chatId: number; messageId: number; sent: string; data: string; laneBotId?: string };
+
+export function callbackContent(data: string, sent: string): string {
+	const context = contextLine(sent, CONTEXT_CHARS);
+	return context === "" ? data : `${data}\n\n(button under your message: «${context}»)`;
+}
 
 /**
  * A tap on an answer's button is the user's next message: the button's data and a line naming the message it was
@@ -29,8 +34,7 @@ export async function handleTap(rt: ChannelRuntime, query: CallbackQuery): Promi
 	if (approval !== undefined) return approvalTap(rt, approval, chatId, messageId);
 	const conversation = await rt.directory.get(chatId, BG);
 	const sent = (await rt.harness.snapshot(Buttons, conversation.id, BG))?.messages[String(messageId)];
-	const context = contextLine(sent ?? ("text" in message ? (message.text ?? "") : ""), CONTEXT_CHARS);
-	const content = context === "" ? query.data : `${query.data}\n\n(button under your message: «${context}»)`;
+	const content = callbackContent(query.data, sent ?? ("text" in message ? (message.text ?? "") : ""));
 	const input = { chatId, messageId, requestId: `tg:${chatId}:cq:${query.id}`, content };
 	const result = await admit(conversation, rt.deliver, input, BG);
 	rt.log.info(result === "admitted" ? "tap_admitted" : "update_duplicate", { chat: chatId, message: messageId });
@@ -60,13 +64,18 @@ async function approvalTap(
 }
 
 /** Mark the tapped button and disable the other choices of its row; failures are logged, never thrown. */
-async function markChoice(rt: ChannelRuntime, conversation: Conversation, tap: Tap): Promise<void> {
+export async function markChoice(
+	rt: Pick<ChannelRuntime, "port" | "log">,
+	conversation: Conversation,
+	tap: Tap,
+): Promise<void> {
 	const marked = markChosen(tap.sent, tap.data);
 	if (marked === undefined) return;
 	try {
 		await rt.port.editMessageText(tap.chatId, tap.messageId, marked, { rich: true });
 		await conversation.commit(
-			async (tx) => rememberButtons(await tx.doc(Buttons, conversation.id), tap.messageId, marked),
+			async (tx) =>
+				rememberButtons(await tx.doc(Buttons, conversation.id), buttonMessageKey(tap, tap.messageId), marked),
 			BG,
 		);
 	} catch (error) {

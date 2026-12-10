@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
 	type AgentChange,
+	AgentDoc,
 	type ConversationId,
 	configure,
 	defineDoc,
@@ -17,6 +18,9 @@ import { resolveModel } from "../agent/models.ts";
 import { loadProvider } from "../agent/providers.ts";
 import { ChatInfo } from "../channel/docs.ts";
 import { THINKING_LEVELS } from "../config/schema.ts";
+import { LaneHelperConv, LaneHelperTask, LaneMap } from "../lanes/docs.ts";
+import { resolveShRunBinding } from "../lanes/intent.ts";
+import { staffName } from "../runtime/texts.ts";
 import { HELPER_TASK, type HelperTask } from "./helper-task.ts";
 import type { PluginContext } from "./load.ts";
 
@@ -99,8 +103,46 @@ async function modelChange(ctx: Ctx, thinking: ModelThinkingLevel | undefined): 
 	}
 }
 
+async function bindStaffHelper(
+	tx: Tx,
+	shId: number,
+	helperTaskId: TaskId,
+	childId: ConversationId,
+	binding: { readonly scope: string; readonly runTaskId?: number; readonly submissionId?: number },
+	shWorkdir: string | undefined,
+): Promise<void> {
+	const common = {
+		ownerShId: shId,
+		scope: binding.scope,
+		...(binding.runTaskId === undefined ? {} : { parentRunTaskId: binding.runTaskId }),
+		...(binding.submissionId === undefined ? {} : { parentSubmissionId: binding.submissionId }),
+		...(shWorkdir === undefined ? {} : { shWorkdir }),
+	};
+	Object.assign(await tx.doc(LaneHelperConv, childId), { ...common, helperTaskId: helperTaskId as number });
+	Object.assign(await tx.doc(LaneHelperTask, helperTaskId), { ...common, childId: childId as number });
+}
+
+function resolveChildAgentChange(base: AgentChange, parentCwd: string | null | undefined): AgentChange {
+	return base.cwd !== undefined || parentCwd == null ? base : { ...base, cwd: parentCwd };
+}
+
 /** Persist the launch receipt with the job so replay of the tool cannot start a second helper. */
 async function startHelper(task: string, api: ToolExecutionApi, context: Context, self: Extension, settings: Settings) {
+	const shId = (await api.snapshot(LaneMap, context))?.sh;
+	const isStaff = shId !== undefined && shId === (api.conversationId as number);
+	const staffBinding = isStaff
+		? await resolveShRunBinding(
+				{
+					snapshot: api.snapshot.bind(api),
+					getSubmission: (id, ctx) => api.commit((tx) => tx.submission(id), ctx),
+				},
+				api.conversationId,
+				context,
+			)
+		: undefined;
+	if (isStaff && staffBinding === undefined) {
+		throw new Error(`Cannot start ${staffName()} helper: missing durable ${staffName()} input binding.`);
+	}
 	const result = await api.commit(async (tx) => {
 		const receipt = await tx.doc(HelperLaunch, api.taskId);
 		if (receipt.launch !== undefined) return { launch: { ...receipt.launch } };
@@ -115,14 +157,16 @@ async function startHelper(task: string, api: ToolExecutionApi, context: Context
 		const id = await tx.createTask(
 			api.registry.task(HELPER_TASK) as unknown as HelperTask,
 			{ task },
-			{
-				ownership: { kind: "conversation" },
-				background: true,
-			},
+			{ ownership: { kind: "conversation" }, background: true },
 		);
 		const created = await tx.createConversation({ ownership: { kind: "task", taskId: id } });
-		await configure(tx, created.id, { ...settings.change, extensions: { remove: [self] } });
+		const parentAgent = await tx.doc(AgentDoc, api.conversationId);
+		const childChange = resolveChildAgentChange(settings.change, parentAgent.cwd);
+		await configure(tx, created.id, { ...childChange, extensions: { remove: [self] } });
 		(await tx.doc(ChatInfo, created.id)).chatId = (await tx.doc(ChatInfo, api.conversationId)).chatId;
+		if (staffBinding !== undefined && shId !== undefined) {
+			await bindStaffHelper(tx, shId, id, created.id, staffBinding, parentAgent.cwd ?? undefined);
+		}
 		slots.ids = [...active, id];
 		const launch = { id, child: created.id };
 		receipt.launch = launch;

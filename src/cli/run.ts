@@ -28,7 +28,8 @@ export async function runDaemon(config: Config, deps: DaemonDeps): Promise<void>
 		log,
 		exit,
 		shutdown: async () => {
-			await agent?.channel.stop();
+			await Promise.all([agent?.laneBot?.stop(), agent?.channel.stop()]);
+			await agent?.lanes?.stop();
 			await agent?.harness.close(BG);
 			await agent?.plugins.close();
 			lock.release();
@@ -44,6 +45,8 @@ export async function runDaemon(config: Config, deps: DaemonDeps): Promise<void>
 	try {
 		agent = await openAgent(config, { ...deps, onFatal, log });
 		await agent.channel.start(agent.harness, BG, { plugins: agent.plugins.report });
+		await agent.lanes?.start();
+		agent.laneBot?.start();
 		log.info("started", {
 			model: `${config.provider}/${config.modelId}`,
 			workdir: config.workdir,

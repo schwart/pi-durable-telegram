@@ -3,6 +3,8 @@ export type ChatAction = "typing" | "upload_photo" | "upload_document";
 export type SendOptions = {
 	/** Parse as Telegram HTML; plain text otherwise. */
 	readonly html?: boolean;
+	/** Suppress a notification for this new message. */
+	readonly silent?: boolean;
 	/** The text is rich Markdown sent as a rich message (`sendRichMessage`, `rich_message` edits). */
 	readonly rich?: boolean;
 	/** Reply to this message of the chat (sent anyway if it is gone). */
@@ -29,7 +31,7 @@ export interface TelegramPort {
 	/** Show or update the ephemeral rich draft `draftId` (private chats), with a stop button. */
 	sendDraft(chatId: number, draftId: number, markdown: string, signal?: AbortSignal): Promise<void>;
 	/** Stop the loading state of a tapped inline button. */
-	answerCallbackQuery(queryId: string): Promise<void>;
+	answerCallbackQuery(queryId: string, signal?: AbortSignal): Promise<void>;
 	sendChatAction(chatId: number, action: ChatAction, signal?: AbortSignal): Promise<void>;
 	sendPhoto(chatId: number, path: string, caption: string | undefined, signal?: AbortSignal): Promise<number>;
 	sendDocument(chatId: number, path: string, caption: string | undefined, signal?: AbortSignal): Promise<number>;

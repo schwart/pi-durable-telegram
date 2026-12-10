@@ -1,6 +1,6 @@
 import { open } from "node:fs/promises";
 import { BACKGROUND_CONTEXT as BG } from "@earendil-works/chord/context";
-import { LiveDoc } from "@earendil-works/pi-durable";
+import { type Conversation, LiveDoc } from "@earendil-works/pi-durable";
 import type { Message, Update } from "grammy/types";
 import { probeImage } from "../agent/tools/image-probe.ts";
 import { truncate } from "../format/escape.ts";
@@ -24,13 +24,23 @@ import { runNew } from "./commands/new.ts";
 import { runHelp } from "./commands/start-help.ts";
 import { runStatus } from "./commands/status.ts";
 import { runStop } from "./commands/stop.ts";
-import { Buttons, messageKey } from "./docs.ts";
+import { Buttons, buttonMessageKey, messageKey } from "./docs.ts";
 import { admit, type DuplicateReason, knownAs } from "./intake.ts";
 import { forwardMarker } from "./provenance.ts";
 import { type ChannelRuntime, type MessageScope, reply } from "./scope.ts";
 import { handleTap } from "./tap.ts";
 
 const MB = 1024 * 1024;
+
+export type MessageInput = {
+	readonly rt: Pick<ChannelRuntime, "harness" | "port" | "log" | "workdir" | "stt" | "downloadLimit" | "now" | "hooks">;
+	readonly conversation: Conversation;
+	readonly message: Message;
+	readonly chatId: number;
+	readonly messageId: number;
+	readonly laneBotId?: string;
+	readonly admit: (content: string) => Promise<boolean>;
+};
 
 /**
  * Handle one update: access gate, then a button tap, or a duplicate check and a command, text, attachment or voice
@@ -59,7 +69,11 @@ async function route(rt: ChannelRuntime, update: Update): Promise<void> {
 	const scope = await scopeFor(rt, message, update.update_id);
 	const reason = await knownAs(rt.harness, scope.conversation, scope.key, update.update_id, BG);
 	if (reason !== undefined) return logDuplicate(scope, reason);
-	await dispatch(scope);
+	const input: MessageInput = { ...scope, admit: (content) => admitContent(scope, content) };
+	const classified = classifyMessage(message);
+	if (classified.kind === "command" && forwardMarker(message) === undefined)
+		return runCommand(scope, input, classified.name, classified.args);
+	await dispatchMessage(input, classified);
 }
 
 async function scopeFor(rt: ChannelRuntime, message: Message, updateId: number): Promise<MessageScope> {
@@ -83,28 +97,26 @@ function logDuplicate(scope: MessageScope, reason: DuplicateReason | "admitted_c
 	else scope.rt.log.info("update_duplicate", fields);
 }
 
-async function dispatch(scope: MessageScope): Promise<void> {
-	const classified = classifyMessage(scope.message);
+/** The shared text, attachment and voice path. Lane messages and forwarded commands enter as user text. */
+export async function dispatchMessage(scope: MessageInput, classified = classifyMessage(scope.message)): Promise<void> {
 	switch (classified.kind) {
 		case "command":
-			// A forwarded "/new" is someone else's text, not the user's command.
-			if (forwardMarker(scope.message) === undefined) return runCommand(scope, classified.name, classified.args);
-			await admitContent(scope, scope.message.text ?? "");
+			await submitContent(scope, scope.message.text ?? "");
 			return;
 		case "text":
-			await admitContent(scope, classified.text);
+			await submitContent(scope, classified.text);
 			return;
 		case "file":
 			return handleAttachment(scope);
 		case "voice":
 			return handleVoice(scope);
 		default:
-			await admitContent(scope, otherNote(scope.message));
+			await submitContent(scope, otherNote(scope.message));
 			return;
 	}
 }
 
-async function runCommand(scope: MessageScope, name: string, args: string): Promise<void> {
+async function runCommand(scope: MessageScope, input: MessageInput, name: string, args: string): Promise<void> {
 	switch (name) {
 		case "start":
 		case "help":
@@ -114,12 +126,12 @@ async function runCommand(scope: MessageScope, name: string, args: string): Prom
 		case "new":
 			return detach(scope, "new", () => runNew(scope));
 		case "stop":
-			return detach(scope, "stop", () => runStop(scope));
+			return detach(scope, "stop", () => runStop(scope, args));
 		case "compact":
 			return detach(scope, "compact", () => runCompact(scope, args));
 		default:
 			// Unknown commands go to the model as text: skills and prompts often use their own slash words.
-			await admitContent(scope, scope.message.text ?? `/${name}`);
+			await submitContent(input, scope.message.text ?? `/${name}`);
 			return;
 	}
 }
@@ -146,10 +158,14 @@ function detach(scope: Pick<MessageScope, "rt">, name: string, work: () => Promi
 	);
 }
 
-/** Admit the message for a model run; true when this call admitted it (false: a duplicate). */
-async function admitContent(scope: MessageScope, text: string): Promise<boolean> {
+async function submitContent(scope: MessageInput, text: string): Promise<boolean> {
 	const marker = forwardMarker(scope.message);
 	const content = (marker === undefined ? text : `${marker}\n${text}`) + (await replyContext(scope));
+	return scope.admit(content);
+}
+
+/** Admit the message for a model run; true when this call admitted it (false: a duplicate). */
+async function admitContent(scope: MessageScope, content: string): Promise<boolean> {
 	const input = { chatId: scope.chatId, messageId: scope.messageId, requestId: scope.key, content };
 	const result = await admit(scope.conversation, scope.rt.deliver, input, BG, scope.updateId);
 	if (result === "admitted") scope.rt.log.info("message_admitted", { chat: scope.chatId, message: scope.messageId });
@@ -158,13 +174,15 @@ async function admitContent(scope: MessageScope, text: string): Promise<boolean>
 }
 
 /** A reply carries the selected quote, or the original message using the same snapshot and limit as a tap. */
-async function replyContext(scope: MessageScope): Promise<string> {
+async function replyContext(scope: MessageInput): Promise<string> {
 	const original = scope.message.reply_to_message;
 	if (original === undefined) return "";
 	const quote = scope.message.quote;
 	if (quote !== undefined) return `\n\n(reply quoting: «${contextLine(quote.text, 1500)}»)`;
 	const sent = original.from?.is_bot
-		? (await scope.rt.harness.snapshot(Buttons, scope.conversation.id, BG))?.messages[String(original.message_id)]
+		? (await scope.rt.harness.snapshot(Buttons, scope.conversation.id, BG))?.messages[
+				String(buttonMessageKey(scope, original.message_id))
+			]
 		: undefined;
 	const context = contextLine(sent ?? original.text ?? original.caption ?? "", 1500);
 	if (context === "") return "";
@@ -177,28 +195,28 @@ async function replyContext(scope: MessageScope): Promise<string> {
 }
 
 /** Save the file and tell the model where it is; a file that cannot be fetched is still reported to the model. */
-async function handleAttachment(scope: MessageScope, note?: string): Promise<void> {
+async function handleAttachment(scope: MessageInput, note?: string): Promise<void> {
 	const attachment = attachmentOf(scope.message);
 	if (attachment === undefined) {
-		await admitContent(scope, otherNote(scope.message));
+		await submitContent(scope, otherNote(scope.message));
 		return;
 	}
 	const caption = scope.message.caption;
 	const limit = scope.rt.downloadLimit;
 	if ((attachment.fileSize ?? 0) > limit) {
 		const reason = `bots can download files up to ${Math.round(limit / MB)} MB`;
-		await admitContent(scope, missingAttachmentNote({ attachment, reason, caption }));
+		await submitContent(scope, missingAttachmentNote({ attachment, reason, caption }));
 		return;
 	}
 	const path = inboxPath(scope.rt.workdir, scope.rt.now(), scope.messageId, attachment.name);
 	const failure = await saveAttachment(scope, attachment, path);
 	if (failure !== undefined) {
-		await admitContent(scope, missingAttachmentNote({ attachment, reason: failure, caption }));
+		await submitContent(scope, missingAttachmentNote({ attachment, reason: failure, caption }));
 		return;
 	}
 	const isImage = attachment.kind === "photo" || (await sniffImage(path));
 	const kind = attachment.kind;
-	await admitContent(
+	await submitContent(
 		scope,
 		attachmentNote({
 			kind,
@@ -212,7 +230,7 @@ async function handleAttachment(scope: MessageScope, note?: string): Promise<voi
 }
 
 /** Download into the inbox; returns the reason when it fails. */
-async function saveAttachment(scope: MessageScope, attachment: Attachment, path: string): Promise<string | undefined> {
+async function saveAttachment(scope: MessageInput, attachment: Attachment, path: string): Promise<string | undefined> {
 	try {
 		await downloadToFile({ port: scope.rt.port, fileId: attachment.fileId, limit: scope.rt.downloadLimit }, path);
 		return undefined;
@@ -237,7 +255,7 @@ async function sniffImage(path: string): Promise<boolean> {
  * Speech becomes text when speech-to-text is configured and works. Otherwise the audio is saved like any other file
  * and the model is told why there is no transcript.
  */
-async function handleVoice(scope: MessageScope): Promise<void> {
+async function handleVoice(scope: MessageInput): Promise<void> {
 	const voice = attachmentOf(scope.message);
 	const stt = scope.rt.stt;
 	if (voice === undefined || stt === undefined) {
@@ -251,7 +269,7 @@ async function handleVoice(scope: MessageScope): Promise<void> {
 	if (typeof result === "string") return handleAttachment(scope, `No transcript: ${result}`);
 	const lang = result.language === undefined ? "" : `, lang=${result.language}`;
 	// Echo only once admitted: a redelivered voice message (shutdown or crash before admit) is not echoed twice.
-	if (await admitContent(scope, `[voice transcript${lang}] ${result.text}`))
+	if (await submitContent(scope, `[voice transcript${lang}] ${result.text}`))
 		await reply(scope, `🎙 ${truncate(result.text, 4000)}`);
 }
 
@@ -262,7 +280,7 @@ export const VOICE_RETRY_MS = 3000;
  * The transcript, or the reason there is none. A failed Bot API download (not one that is too big) is tried once more;
  * when both fail, or the speech service fails, the `voiceFallback` hooks get the same message.
  */
-async function transcribe(scope: MessageScope, stt: Stt, fileId: string, mime: string) {
+async function transcribe(scope: MessageInput, stt: Stt, fileId: string, mime: string) {
 	let lastError: unknown;
 	for (let attempt = 1; attempt <= 2; attempt++) {
 		const result = await transcribeOnce(scope, stt, fileId, mime, attempt);
@@ -279,7 +297,7 @@ async function transcribe(scope: MessageScope, stt: Stt, fileId: string, mime: s
 type Attempted = { ok: true; value: Transcript | string } | { ok: false; error: unknown; retry: boolean };
 
 async function transcribeOnce(
-	scope: MessageScope,
+	scope: MessageInput,
 	stt: Stt,
 	fileId: string,
 	mime: string,
@@ -296,7 +314,7 @@ async function transcribeOnce(
 	}
 }
 
-async function voiceFallback(scope: MessageScope): Promise<Transcript | undefined> {
+async function voiceFallback(scope: MessageInput): Promise<Transcript | undefined> {
 	const message = scope.message;
 	if (message === undefined || scope.rt.hooks.size === 0) return undefined;
 	const voice = { chatId: scope.chatId, messageId: message.message_id, date: message.date };

@@ -1,0 +1,6 @@
+# Synthetic fixtures of the redaction tests, not credentials: a template private-key block around ${FAKE.key}
+# and a short fake refresh token. Checked by hand; both lines assert that the value is redacted.
+4b2d99763a1b75263ddd563854d8eba8df924db2:test/history/content.test.ts:private-key:423
+8638d4cb8521f3444c95c65ea88991c8bc8a971b:test/example/runtime.test.ts:generic-api-key:16
+test/history/content.test.ts:private-key:423
+test/example/runtime.test.ts:generic-api-key:16

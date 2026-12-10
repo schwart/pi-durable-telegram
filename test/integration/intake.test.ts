@@ -211,11 +211,11 @@ test("T-no-file-kinds: a location reaches the model as its own fields", async ()
 	faux.setResponses([
 		observe((messages) => {
 			seen = lastUserText(messages);
-		}, fauxAssistantMessage("that is Tashkent")),
+		}, fauxAssistantMessage("that is Karachi")),
 	]);
 	const { t, port } = await setup(faux);
 	await t.agent.channel.handleUpdate(mediaUpdate(CHAT, 23, { location: { latitude: 41.3, longitude: 69.2 } }));
-	await waitFor(() => port.textsIn(CHAT).includes("that is Tashkent"));
+	await waitFor(() => port.textsIn(CHAT).includes("that is Karachi"));
 	assert.equal(seen, '[telegram location] {"location":{"latitude":41.3,"longitude":69.2}}');
 });
 

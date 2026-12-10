@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Context } from "@earendil-works/chord/context";
 import type { MutableModels } from "@earendil-works/pi-ai";
-import type { ConversationId, Extension } from "@earendil-works/pi-durable";
+import type { ConversationId, Extension, Harness } from "@earendil-works/pi-durable";
 import type { ChannelHooks } from "../channel/hooks.ts";
 import { errorSummary, type Logger } from "../runtime/log.ts";
 import type { TelegramPort } from "../telegram/port.ts";
@@ -25,6 +25,8 @@ export type PluginContext = {
 	readonly cancelReminder: (conversationId: ConversationId, id: string, context: Context) => Promise<void>;
 	/** A part of the plugin failed while the rest works: logged, told once in chat, listed in /status. */
 	readonly problem: (text: string) => void;
+	/** Runs once with the opened Harness, before the channel starts driving it. */
+	readonly onHarness: (ready: (harness: Harness) => void) => void;
 	/** Runs at shutdown, after the harness has closed. */
 	readonly onClose: (close: () => unknown) => void;
 	/** Register channel hooks: the owner's rules for answers in Telegram (see `ChannelHooks`). */

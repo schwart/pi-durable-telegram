@@ -56,6 +56,7 @@ variables win over the file). Invalid values stop the daemon at start with one l
 | `PI_LANES_SOCKET_TIMEOUT_MS` | no | `10000` | Milliseconds to wait for a complete newline-delimited `pi-intake` socket request |
 | `PI_LANES_INTENT_RETENTION_DAYS` | no | `7` | Retention age in days before provably completed `lanes.action-intent` records are pruned at startup |
 | `PI_MORNING_RELEASE_BIN` | no | unset | Program that receives a `book` `factory.summary_morning` input on stdin (`<bin> in`) before it is routed; unset: off |
+| `PI_OWNER_WHEN_BUSY` | no | `steer` | How an owner message joins a busy run that answers no owner message yet: `steer` enters it at the next tool boundary and its answer is delivered once as the owner's reply; `followUp` waits for a run of its own. A run already answering the owner takes the next owner message as `steer` either way |
 | `PI_TEXTS` | no | unset | JSON file replacing the texts in [Texts](#texts) |
 | `PI_INDICATOR_BACKGROUND` | no | `on` | `off`: runs without an owner's message (reminder, internal task, intake, helper report) show no typing and no draft |
 | `PI_INDICATOR_LABEL` | no | `⚙ background: {kind}` | First line of a background run's draft |
@@ -73,7 +74,8 @@ variables win over the file). Invalid values stop the daemon at start with one l
 | `PI_COMPACT_BUDGET_MS` | no | `120000` | Shared time budget of one compaction's attempts and pauses (1000..600000) |
 
 A value of a `PI_INDICATOR_*` or `PI_COMPACT_*` setting out of its range keeps the default; an indicator problem is
-logged once as `indicator_setting_invalid`.
+logged once as `indicator_setting_invalid`. An unknown `PI_OWNER_WHEN_BUSY` keeps `steer` and is logged once as
+`owner_steer_setting_invalid`.
 
 Example `~/.config/pi-durable-telegram/env`:
 

@@ -7,6 +7,8 @@ import {
 	type RunningTask,
 	type SettledSubmissionRecord,
 	type Submission,
+	type SubmissionDraft,
+	type SubmissionId,
 	type TaskRuntime,
 	type Tx,
 	type UserInput,
@@ -40,8 +42,7 @@ export async function waitPhase(
 	const resubmit = task.state.checkpoint.resubmit;
 	const requestId = resubmit === undefined ? task.input.requestId : `${task.input.requestId}:resume:${resubmit}`;
 	const input = task.input;
-	const ownerInput =
-		input.messageId !== undefined && input.laneBotId === undefined && input.requestId.startsWith("tg:");
+	const ownerInput = isOwner(input);
 	const draft = {
 		type: "input" as const,
 		content: input.content as UserInput,
@@ -49,22 +50,11 @@ export async function waitPhase(
 		whenBusy: input.whenBusy ?? "steer",
 	};
 	const harness = deps.harness();
-	const submissionId = await harness.commit(async (tx) => {
-		if (!ownerInput) return conversation.admit(tx, draft);
-		const live = await tx.doc(LiveDoc, conversation.id);
-		// Steer an owner turn as before. Give an owner arriving during a machine turn their own answer.
-		let steer = false;
-		for (const id of live.run?.inputs ?? []) {
-			if ((await tx.submission(id))?.requestId?.startsWith("tg:") === true) {
-				steer = true;
-				break;
-			}
-		}
-		return conversation.admit(tx, {
-			...draft,
-			whenBusy: steer ? ("steer" as const) : ("followUp" as const),
-		});
-	}, context);
+	const whenBusy = ownerInput ? ownerWhenBusy(deps) : undefined;
+	const submissionId = await harness.commit(
+		(tx) => (whenBusy === undefined ? conversation.admit(tx, draft) : admitOwner(tx, conversation, draft, whenBusy)),
+		context,
+	);
 	const submission = await harness.submission(submissionId, context);
 	if (submission === undefined) throw new Error("Admitted Telegram submission is missing");
 	if (task.state.checkpoint.submissionId === undefined) {
@@ -72,6 +62,93 @@ export async function waitPhase(
 	}
 	const settled = await streamUntilSettled(task, submission, runtime, context, deps);
 	await runtime.commit((tx, current) => decide(tx, current, settled, runtime), context);
+}
+
+/**
+ * T2586 (R302-2): how an owner's message joins a run that answers no owner message yet (a reminder, an internal task,
+ * an intake item), from the setting `PI_OWNER_WHEN_BUSY`:
+ * - `steer` (default): into that run at its next tool boundary. The run's answer is the owner's: the owner's delivery
+ *   claims it, so it goes out once, in reply to the owner's message, checked as an answer to the owner; the other
+ *   inputs' deliveries take it as `shared` and send nothing of their own.
+ * - `followUp`: after that run ends, in a run of its own (0.3.9-lanes.12 to .13).
+ * Another value keeps the default and is logged once as `warn owner_steer_setting_invalid`.
+ */
+export const OWNER_WHEN_BUSY_DEFAULT = "steer";
+export function ownerWhenBusySetting(env: Readonly<Record<string, string | undefined>>): {
+	mode: "steer" | "followUp";
+	problem?: string;
+} {
+	const raw = env.PI_OWNER_WHEN_BUSY?.trim() ?? "";
+	if (raw === "") return { mode: OWNER_WHEN_BUSY_DEFAULT };
+	if (raw === "steer" || raw === "followUp") return { mode: raw };
+	return { mode: OWNER_WHEN_BUSY_DEFAULT, problem: `PI_OWNER_WHEN_BUSY=${raw.slice(0, 40)} (steer | followUp)` };
+}
+
+/** Settings problems already logged by this process: each is logged once, not on every message. */
+const reportedSettings = new Set<string>();
+function ownerWhenBusy(deps: DeliveryDeps): "steer" | "followUp" {
+	const { mode, problem } = ownerWhenBusySetting(deps.env ?? process.env);
+	if (problem !== undefined && !reportedSettings.has(problem)) {
+		reportedSettings.add(problem);
+		deps.log.warn("owner_steer_setting_invalid", { problem });
+	}
+	return mode;
+}
+
+type Admitting = { readonly id: ConversationId; admit(tx: Tx, draft: SubmissionDraft): Promise<SubmissionId> };
+
+/** Admit an owner's message as a steer or a follow-up (T2586) and keep it in `Delivered.owners` until it decides. */
+async function admitOwner(
+	tx: Tx,
+	conversation: Admitting,
+	draft: SubmissionDraft & { type: "input" },
+	whenBusy: "steer" | "followUp",
+): Promise<SubmissionId> {
+	const live = await tx.doc(LiveDoc, conversation.id);
+	const delivered = await tx.doc(Delivered, conversation.id);
+	// A run that answers an owner's message takes the next one as a steer. Into another run (a reminder, an internal
+	// task) the owner's message steers too, unless `PI_OWNER_WHEN_BUSY=followUp` gives it a run of its own.
+	const steer = whenBusy === "steer" || (await answersOwner(tx, live.run?.inputs ?? []));
+	const id = await conversation.admit(tx, { ...draft, whenBusy: steer ? ("steer" as const) : ("followUp" as const) });
+	// Whichever run answers this message, its answer is the owner's: other inputs' deliveries leave it to this one.
+	markOwner(delivered, Number(id));
+	return id;
+}
+
+/** Whether a run's inputs hold a Telegram message (its answer goes to the owner). */
+async function answersOwner(tx: Tx, inputs: readonly SubmissionId[]): Promise<boolean> {
+	for (const id of inputs) {
+		if ((await tx.submission(id))?.requestId?.startsWith("tg:") === true) return true;
+	}
+	return false;
+}
+
+/** An owner's message: from the owner's chat with the main bot (a second bot's lane carries `laneBotId`). */
+function isOwner(input: DeliverInput): boolean {
+	return input.messageId !== undefined && input.laneBotId === undefined && input.requestId.startsWith("tg:");
+}
+
+/** Owner submissions kept in `Delivered.owners` at most (the oldest leave first); each leaves when its delivery decides. */
+export const OWNER_RING_SIZE = 50;
+function markOwner(delivered: { owners?: number[] }, id: number): void {
+	delivered.owners ??= [];
+	if (delivered.owners.includes(id)) return;
+	delivered.owners.push(id);
+	while (delivered.owners.length > OWNER_RING_SIZE) delivered.owners.shift();
+}
+
+function forgetOwner(delivered: { owners?: number[] }, id: number): void {
+	const at = delivered.owners?.indexOf(id) ?? -1;
+	if (at >= 0) delivered.owners?.splice(at, 1);
+}
+
+/** Whether an owner submission still waiting for its delivery settled with `answer`: then the answer is the owner's. */
+async function ownerShares(tx: Tx, delivered: { owners?: number[] }, answer: EntryId): Promise<boolean> {
+	for (const id of delivered.owners ?? []) {
+		const record = await tx.submission(id as never);
+		if (record?.status === "done" && Number(record.answer) === Number(answer)) return true;
+	}
+	return false;
 }
 
 /**
@@ -199,6 +276,8 @@ export function terminal(): Next {
 
 async function decide(tx: Tx, current: Running, settled: SettledSubmissionRecord, runtime: Runtime): Promise<Next> {
 	const wait = waitOf(current);
+	// This delivery decides now: its submission no longer claims a shared answer ahead of the others.
+	forgetOwner(await tx.doc(Delivered, runtime.conversationId), Number(settled.id));
 	if (settled.status === "unanswered" && settled.reason === "aborted") {
 		// Steered into a run that /stop ended: submit it again (`runStop` records it), keeping the preview.
 		const resume = await tx.doc(StopResume, runtime.conversationId);
@@ -210,7 +289,7 @@ async function decide(tx: Tx, current: Running, settled: SettledSubmissionRecord
 			return running(again);
 		}
 	}
-	const outcome = await outcomeOf(tx, settled, runtime.conversationId, current.id);
+	const outcome = await outcomeOf(tx, settled, runtime.conversationId, current.id, isOwner(current.input));
 	const next: SendState = { phase: "send", outcome, sent: 0, messageIds: [] };
 	if (wait.preview !== undefined) next.preview = wait.preview;
 	return running(next);
@@ -221,6 +300,7 @@ async function outcomeOf(
 	settled: SettledSubmissionRecord,
 	conversationId: ConversationId,
 	taskId: number,
+	owner: boolean,
 ): Promise<Outcome> {
 	if (settled.status === "unanswered") {
 		const detail = trimDetail(settled.detail);
@@ -229,15 +309,27 @@ async function outcomeOf(
 			: { kind: "unanswered", reason: settled.reason, detail };
 	}
 	if (settled.type !== "input") return { kind: "unanswered", reason: "not_an_input" };
-	return claimAnswer(tx, conversationId, settled.answer, taskId);
+	return claimAnswer(tx, conversationId, settled.answer, taskId, owner);
 }
 
-/** Claim an answer entry for this task; an answer already claimed by another task is `shared`. */
-async function claimAnswer(tx: Tx, conversationId: ConversationId, answer: EntryId, taskId: number): Promise<Outcome> {
+/**
+ * Claim an answer entry for this task; an answer already claimed by another task is `shared`. Another input's delivery
+ * also takes as `shared` an answer an owner's message of the same run settled with, while that message's delivery has
+ * not decided yet (T2586): the owner's delivery claims it.
+ */
+async function claimAnswer(
+	tx: Tx,
+	conversationId: ConversationId,
+	answer: EntryId,
+	taskId: number,
+	owner: boolean,
+): Promise<Outcome> {
 	const delivered = await tx.doc(Delivered, conversationId);
 	const key = String(answer);
 	const claim = Object.hasOwn(delivered.answers, key) ? delivered.answers[key] : undefined;
 	if (claim !== undefined && claim.taskId !== taskId) return { kind: "shared", entryId: answer };
+	if (claim === undefined && !owner && (await ownerShares(tx, delivered, answer)))
+		return { kind: "shared", entryId: answer };
 	if (claim === undefined) {
 		delivered.answers[key] = { taskId, state: "sending" };
 		delivered.order.push(answer);

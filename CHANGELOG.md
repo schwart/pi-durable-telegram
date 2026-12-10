@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-10)
+
+- An owner's message that arrives while a machine run is busy now steers into that run by default. The run's answer is
+  delivered once, as a reply to the owner's message; the machine input's delivery shares it instead of sending a second
+  answer. Set `PI_OWNER_WHEN_BUSY=followUp` to keep the 0.4.0 behavior, where the message waits for a run of its own.
+
 ## 0.4.0 (2026-12-10)
 
 Publishes the engine that runs with lanes, with everything specific to one installation moved into settings.

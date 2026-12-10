@@ -43,6 +43,11 @@ export type DeliveryState = "sending" | "sent" | "unknown";
 export const Delivered = defineDoc<{
 	answers: Record<string, { taskId: number; state: DeliveryState }>;
 	order: number[];
+	/**
+	 * Owner submissions admitted while a run was busy, until their delivery decides (T2586). An answer one of them
+	 * settled with is the owner's: another input's delivery of the same run takes it as `shared`. Absent in older docs.
+	 */
+	owners?: number[];
 }>({
 	kind: "tg.delivered",
 	version: 1,

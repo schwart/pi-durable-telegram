@@ -76,4 +76,6 @@ export type DeliveryDeps = {
 	readonly editRetryDelaysMs?: readonly number[];
 	/** The owner's channel hooks: quiet answers, answer checks, answer rewriting, preview text. */
 	readonly hooks?: ChannelHookSet;
+	/** Settings read at delivery time (`PI_OWNER_WHEN_BUSY`); the service environment when absent. */
+	readonly env?: Readonly<Record<string, string | undefined>>;
 };

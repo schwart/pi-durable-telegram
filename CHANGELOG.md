@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1-groups.1
 
 - Optionally allow approved users to run the bot in selected Telegram groups, with separate conversations and reminders.
 

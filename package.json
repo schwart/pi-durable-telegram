@@ -1,6 +1,6 @@
 {
   "name": "pi-durable-telegram",
-  "version": "0.1.10",
+  "version": "0.1.10-topics.1",
   "description": "Always-on durable pi agent on your server that you talk to in Telegram: a pi-durable Telegram gateway that survives crashes and restarts",
   "license": "MIT",
   "author": "smixs",

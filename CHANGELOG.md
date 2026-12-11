@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10-topics.1
 
 - Private-chat topics have independent conversations and queues, so tasks in different topics run in parallel.
   Enable Threaded Mode in @BotFather and create topics in Telegram; existing topic-less conversations keep their

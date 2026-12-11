@@ -68,9 +68,10 @@ export function localDate(at: Date): string {
 	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
 
-/** `<workdir>/inbox/<date>/<messageId>-<safe name>`: deterministic, so a redelivered update overwrites, not duplicates. */
-export function inboxPath(workdir: string, at: Date, messageId: number, name: string): string {
-	return join(workdir, "inbox", localDate(at), `${messageId}-${sanitizeFileName(name)}`);
+/** Deterministic inbox path. Group ids namespace message ids, which can repeat across groups. */
+export function inboxPath(workdir: string, at: Date, messageId: number, name: string, chatId = 0): string {
+	const folder = chatId < 0 ? String(chatId) : "";
+	return join(workdir, "inbox", folder, localDate(at), `${messageId}-${sanitizeFileName(name)}`);
 }
 
 function withTail(lines: string[], note: string | undefined, caption: string | undefined): string {

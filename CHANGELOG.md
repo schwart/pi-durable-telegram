@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Optionally allow approved users to run the bot in selected Telegram groups, with separate conversations and reminders.
+
 ## 0.4.1 (2026-12-10)
 
 - An owner's message that arrives while a machine run is busy now steers into that run by default. The run's answer is

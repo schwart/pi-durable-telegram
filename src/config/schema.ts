@@ -6,6 +6,7 @@ import { piAgentDir, resolveAuthFile } from "./pi-home.ts";
 export type Config = {
 	readonly botToken: string;
 	readonly allowedUserIds: readonly number[];
+	readonly allowedGroupIds: readonly number[];
 	readonly provider: string;
 	readonly modelId: string;
 	readonly thinkingLevel: ModelThinkingLevel;
@@ -81,6 +82,7 @@ export function parseConfig(env: Env, defaults: ConfigDefaults = { cwd: process.
 	const out = collector();
 	const botToken = parseBotToken(env.TELEGRAM_BOT_TOKEN, out);
 	const allowedUserIds = parseAllowedUserIds(env.TELEGRAM_ALLOWED_USER_IDS, out);
+	const allowedGroupIds = parseAllowedGroupIds(env.TELEGRAM_ALLOWED_GROUP_IDS, out);
 	const provider = parseProvider(env.PI_PROVIDER, out);
 	const modelId = parseNonEmpty("PI_MODEL", env.PI_MODEL, DEFAULT_MODEL, out);
 	const thinkingLevel = parseEnum("PI_THINKING", env.PI_THINKING, THINKING_LEVELS, DEFAULT_THINKING, out);
@@ -105,6 +107,7 @@ export function parseConfig(env: Env, defaults: ConfigDefaults = { cwd: process.
 	return {
 		botToken,
 		allowedUserIds,
+		allowedGroupIds,
 		provider,
 		modelId,
 		thinkingLevel,
@@ -198,6 +201,14 @@ export function parseAllowedUserIds(value: string | undefined, out: Collector = 
 	}
 	if (ids.size === 0 && !invalid) out.add("TELEGRAM_ALLOWED_USER_IDS", "needs at least one id");
 	return [...ids];
+}
+
+function parseAllowedGroupIds(value: string | undefined, out: Collector): number[] {
+	const ids = parseList(value).map((part) => (/^-[1-9]\d*$/.test(part) ? Number(part) : Number.NaN));
+	if (ids.some((id) => !Number.isSafeInteger(id))) {
+		out.add("TELEGRAM_ALLOWED_GROUP_IDS", "must be a comma-separated list of negative Telegram group ids");
+	}
+	return ids;
 }
 
 function parseProvider(value: string | undefined, out: Collector): string {

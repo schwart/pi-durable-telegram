@@ -19,6 +19,14 @@ export function classifyMessage(message: Message): Classified {
 	return { kind: isSpeech(attachment) ? "voice" : "file" };
 }
 
+/** Normalize menu commands for this bot, or ignore commands addressed to another bot in a group. */
+export function groupCommandText(text: string, botUsername: string | undefined): string | undefined {
+	const target = /^(\s*\/[A-Za-z0-9_]{1,32})@([A-Za-z0-9_]+)(?=\s|$)/.exec(text);
+	if (target === null) return text;
+	if (botUsername !== undefined && target[2]?.toLowerCase() !== botUsername.toLowerCase()) return undefined;
+	return target[1] + text.slice(target[0].length);
+}
+
 /** `/name@bot args` → command; anything else is text. */
 export function classifyText(text: string): Classified {
 	const match = /^\/([A-Za-z0-9_]{1,32})(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/.exec(text.trim());

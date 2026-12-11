@@ -64,6 +64,14 @@ More in [docs/install.md](docs/install.md).
 - **Read it easily.** Answers can carry tables, checklists and buttons: tap a button instead of typing the reply.
   While the agent types, a stop button sits under its answer.
 
+## Approved groups
+
+To use separate groups with separate conversations, add the bot to each group and set `TELEGRAM_ALLOWED_GROUP_IDS`
+to their comma-separated chat IDs. Only users in `TELEGRAM_ALLOWED_USER_IDS` can trigger it. Use BotFather's
+Group Privacy setting to choose whether the bot receives ordinary group messages or only addressed commands and replies.
+Group replies and reminders are visible to the group; group chats share the bot's workspace and tools. Groups use
+regular message previews rather than native drafts. Without approved group IDs the bot remains DM-only.
+
 ## Commands
 
 | Send this | And the agent will |

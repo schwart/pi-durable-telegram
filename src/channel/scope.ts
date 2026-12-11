@@ -19,6 +19,8 @@ export type ChannelRuntime = {
 	readonly port: TelegramPort;
 	readonly log: Logger;
 	readonly allowed: ReadonlySet<number>;
+	readonly allowedGroups: ReadonlySet<number>;
+	readonly botUsername: () => string | undefined;
 	readonly workdir: string;
 	readonly stt: Stt | undefined;
 	/** The owner's channel hooks (`ctx.channel()` in plugins). */

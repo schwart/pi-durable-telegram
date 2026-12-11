@@ -18,7 +18,7 @@ import { isFatalHarnessError } from "../runtime/fatal.ts";
 import { errorSummary } from "../runtime/log.ts";
 import { DownloadError, downloadToFile, downloadToMemory } from "../telegram/download.ts";
 import { checkAccess } from "./access.ts";
-import { classifyMessage } from "./classify.ts";
+import { classifyMessage, groupCommandText } from "./classify.ts";
 import { runCompact } from "./commands/compact.ts";
 import { runNew } from "./commands/new.ts";
 import { runHelp } from "./commands/start-help.ts";
@@ -58,14 +58,15 @@ export async function handleUpdate(rt: ChannelRuntime, update: Update): Promise<
 }
 
 async function route(rt: ChannelRuntime, update: Update): Promise<void> {
-	const access = checkAccess(update, rt.allowed);
+	const access = checkAccess(update, rt.allowed, rt.allowedGroups);
 	if (!access.allowed) {
 		rt.log.info("update_ignored", access.fields);
 		return;
 	}
 	if (update.callback_query !== undefined) return handleTap(rt, update.callback_query);
 	if (update.stopped_message_generation !== undefined) return stopFromDraft(rt, access.chatId, update.update_id);
-	const message = update.message as Message;
+	const message = normalizeGroupMessage(update.message as Message, rt);
+	if (message === undefined) return;
 	const scope = await scopeFor(rt, message, update.update_id);
 	const reason = await knownAs(rt.harness, scope.conversation, scope.key, update.update_id, BG);
 	if (reason !== undefined) return logDuplicate(scope, reason);
@@ -74,6 +75,12 @@ async function route(rt: ChannelRuntime, update: Update): Promise<void> {
 	if (classified.kind === "command" && forwardMarker(message) === undefined)
 		return runCommand(scope, input, classified.name, classified.args);
 	await dispatchMessage(input, classified);
+}
+
+function normalizeGroupMessage(message: Message, rt: ChannelRuntime): Message | undefined {
+	if (message.chat.id > 0 || message.text === undefined || forwardMarker(message) !== undefined) return message;
+	const text = groupCommandText(message.text, rt.botUsername());
+	return text === undefined ? undefined : { ...message, text };
 }
 
 async function scopeFor(rt: ChannelRuntime, message: Message, updateId: number): Promise<MessageScope> {
@@ -208,7 +215,7 @@ async function handleAttachment(scope: MessageInput, note?: string): Promise<voi
 		await submitContent(scope, missingAttachmentNote({ attachment, reason, caption }));
 		return;
 	}
-	const path = inboxPath(scope.rt.workdir, scope.rt.now(), scope.messageId, attachment.name);
+	const path = inboxPath(scope.rt.workdir, scope.rt.now(), scope.messageId, attachment.name, scope.chatId);
 	const failure = await saveAttachment(scope, attachment, path);
 	if (failure !== undefined) {
 		await submitContent(scope, missingAttachmentNote({ attachment, reason: failure, caption }));

@@ -214,7 +214,7 @@ async function streamUntilSettled(
 	}
 	const owner = messageId !== undefined && laneBotId === undefined && task.input.requestId.startsWith("tg:");
 	const typing = new TypingPulse(port, chatId, runtime.signal, deps.log, Date.now, indicator.typingMs);
-	const draft = deps.rich === true && task.state.checkpoint.preview === undefined;
+	const draft = chatId > 0 && deps.rich === true && task.state.checkpoint.preview === undefined;
 	const preview = new PreviewStreamer({
 		port,
 		chatId,

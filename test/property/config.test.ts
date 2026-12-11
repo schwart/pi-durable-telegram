@@ -79,6 +79,14 @@ test("config examples", () => {
 	const base = { TELEGRAM_BOT_TOKEN: `12345:${"x".repeat(32)}`, TELEGRAM_ALLOWED_USER_IDS: "1, 2,2," };
 	assert.deepEqual(parseConfig(base, defaults).allowedUserIds, [1, 2]);
 	assert.deepEqual(problemsOf({ ...base, TELEGRAM_ALLOWED_USER_IDS: "," }), ["TELEGRAM_ALLOWED_USER_IDS"]);
+	assert.deepEqual(parseConfig(base, defaults).allowedGroupIds, []);
+	assert.deepEqual(
+		parseConfig({ ...base, TELEGRAM_ALLOWED_GROUP_IDS: "-12, -100034, -12" }, defaults).allowedGroupIds,
+		[-12, -100034],
+	);
+	for (const value of ["12", "-0", "-12.5", "-9007199254740992"]) {
+		assert.deepEqual(problemsOf({ ...base, TELEGRAM_ALLOWED_GROUP_IDS: value }), ["TELEGRAM_ALLOWED_GROUP_IDS"]);
+	}
 	assert.deepEqual(problemsOf({ ...base, TELEGRAM_BOT_TOKEN: "nope" }), ["TELEGRAM_BOT_TOKEN"]);
 	assert.deepEqual(problemsOf({ ...base, PI_THINKING: "huge" }), ["PI_THINKING"]);
 	assert.deepEqual(problemsOf({ ...base, PI_PROVIDER: "Bad Id" }), ["PI_PROVIDER"]);

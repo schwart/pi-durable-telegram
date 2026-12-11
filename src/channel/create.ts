@@ -28,6 +28,8 @@ export type TelegramChannelOptions = {
 	readonly botToken: string;
 	/** Telegram user ids allowed to talk to the agent; must not be empty. */
 	readonly allowedUserIds: readonly number[];
+	/** Optional group chat ids. The sender must still be an allowed user. */
+	readonly allowedGroupIds?: readonly number[];
 	/** The agent's working directory; attachments go to `<workdir>/inbox/`. */
 	readonly workdir: string;
 	readonly model: ModelRef;
@@ -140,7 +142,7 @@ export function createTelegramChannel(options: TelegramChannelOptions): Telegram
 		compactReport,
 		port: () => port,
 		log,
-		allowed: new Set(options.allowedUserIds),
+		allowed: new Set([...options.allowedUserIds, ...(options.allowedGroupIds ?? [])]),
 		...(options.limits?.uploadBytes === undefined ? {} : { uploadLimit: options.limits.uploadBytes }),
 	});
 	const lifecycle = new Lifecycle({ options, log, onFatal, bot, port, deliver, compactReport, hooks });
@@ -218,7 +220,7 @@ class Lifecycle {
 	}
 
 	#runtime(harness: Harness, plugins: PluginReport): ChannelRuntime {
-		const { options, log, port } = this.#d;
+		const { options, log, port, bot } = this.#d;
 		const defaults = { model: options.model, thinkingLevel: options.thinkingLevel, cwd: options.workdir };
 		return {
 			harness,
@@ -226,6 +228,8 @@ class Lifecycle {
 			port,
 			log,
 			allowed: new Set(options.allowedUserIds),
+			allowedGroups: new Set(options.allowedGroupIds),
+			botUsername: () => (bot.isInited() ? bot.botInfo.username : undefined),
 			workdir: options.workdir,
 			stt: options.stt,
 			hooks: this.#d.hooks,

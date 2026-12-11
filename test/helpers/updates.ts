@@ -7,12 +7,12 @@ export function textUpdate(
 	chatId: number,
 	messageId: number,
 	text: string,
-	options: { fromId?: number; chatType?: "private" | "group"; isBot?: boolean; date?: number } = {},
+	options: { fromId?: number; chatType?: "private" | "group" | "supergroup"; isBot?: boolean; date?: number } = {},
 ): Update {
 	const fromId = options.fromId ?? chatId;
 	const chat =
-		options.chatType === "group"
-			? { id: chatId, type: "group" as const, title: "g" }
+		options.chatType !== undefined && options.chatType !== "private"
+			? { id: chatId, type: options.chatType, title: "g" }
 			: { id: chatId, type: "private" as const, first_name: "U" };
 	return {
 		update_id: nextUpdateId++,

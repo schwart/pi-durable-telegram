@@ -7,6 +7,7 @@ variables win over the file). Invalid values stop the daemon at start with one l
 |---|---|---|---|
 | `TELEGRAM_BOT_TOKEN` | yes | | Bot token from @BotFather |
 | `TELEGRAM_ALLOWED_USER_IDS` | yes | | Comma-separated Telegram user ids allowed to use the bot |
+| `TELEGRAM_ALLOWED_GROUP_IDS` | no | none | Comma-separated negative group or supergroup chat ids. Only allowed users can trigger the bot in these groups. |
 | `PI_PROVIDER` | no | pi's default, else `anthropic` | pi-ai provider id |
 | `PI_MODEL` | no | pi's default, else `claude-opus-5-5` | Model id of the provider |
 | `PI_THINKING` | no | pi's default, else `high` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`; checked against the model |

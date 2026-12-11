@@ -105,6 +105,7 @@ export async function openAgent(config: Config, deps: OpenAgentDeps = {}): Promi
 		hooks,
 		botToken: config.botToken,
 		allowedUserIds: config.allowedUserIds,
+		allowedGroupIds: config.allowedGroupIds,
 		workdir: config.workdir,
 		thinkingLevel: config.thinkingLevel,
 		apiRoot: config.telegramApiRoot,

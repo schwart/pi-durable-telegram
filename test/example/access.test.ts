@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message, Update } from "grammy/types";
 import { checkAccess } from "../../src/channel/access.ts";
-import { classifyMessage, classifyText } from "../../src/channel/classify.ts";
+import { classifyMessage, classifyText, groupCommandText } from "../../src/channel/classify.ts";
 import { forwardMarker } from "../../src/channel/provenance.ts";
 import { textUpdate } from "../helpers/updates.ts";
 
@@ -48,6 +48,26 @@ test("strangers, groups, bots, foreign senders and non-messages are denied witho
 		assert.equal(decision.reason, reason);
 		assert.ok(!JSON.stringify(decision.fields).includes("secret"));
 	}
+});
+
+test("approved groups still require a real allow-listed user", () => {
+	const groups = new Set([-100, -200]);
+	const approved = textUpdate(-200, 1, "hi", { fromId: 111, chatType: "supergroup" });
+	assert.deepEqual(checkAccess(approved, allowed, groups), { allowed: true, chatId: -200, userId: 111 });
+	for (const update of [
+		textUpdate(-200, 1, "hi", { fromId: 222, chatType: "supergroup" }),
+		textUpdate(-200, 1, "hi", { fromId: 111, chatType: "supergroup", isBot: true }),
+		textUpdate(-300, 1, "hi", { fromId: 111, chatType: "group" }),
+	]) {
+		assert.equal(checkAccess(update, allowed, groups).allowed, false);
+	}
+	assert.equal(checkAccess(approved, allowed).allowed, false);
+});
+
+test("group menu commands preserve arguments and ignore commands for other bots", () => {
+	assert.equal(groupCommandText("/blog_post@SMITHERS a title", "smithers"), "/blog_post a title");
+	assert.equal(groupCommandText("/new@another_bot", "smithers"), undefined);
+	assert.equal(groupCommandText("read /new@another_bot", "smithers"), "read /new@another_bot");
 });
 
 test("message classification", () => {

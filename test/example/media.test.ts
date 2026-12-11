@@ -58,6 +58,7 @@ test("attachments: deterministic inbox path and the user turn", () => {
 	const at = new Date(2026, 9, 10, 12, 0, 0);
 	assert.equal(localDate(at), "2026-10-10");
 	assert.equal(inboxPath("/w", at, 42, "my file.pdf"), "/w/inbox/2026-10-10/42-my_file.pdf");
+	assert.equal(inboxPath("/w", at, 42, "my file.pdf", -123), "/w/inbox/-123/2026-10-10/42-my_file.pdf");
 	const note = attachmentNote({
 		kind: "photo",
 		workdir: "/w",
